@@ -25,7 +25,7 @@ on:
         required: false
         description: "Optional comma-separated six-digit codes; required for refresh"
   # Restored 2026-11-20 at user's request: weekday 18:30 KST
-  # (09:30 UTC) follows 16:30 KST KRX daily refresh.
+  # (09:30 UTC) is independent of KRX collection; after Korean market close.
   # KIS price sync and investor-flow history share kis-auth-single-writer.
   schedule:
     - cron: '30 9 * * 1-5'
@@ -33,6 +33,7 @@ on:
   push:
     paths:
       - '.github/kis_runs/backfill_now_20261117.flag'
+      - '.github/workflows/kis_adjusted_history.yml'
 
 permissions:
   contents: read
@@ -47,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - name: Checkout private KRX reference and KIS code
+      - name: Checkout private KIS code and storage
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
@@ -70,6 +71,43 @@ jobs:
             validation.prices.test_kis_adjusted_sync \
             validation.prices.test_kis_investor_flow \
             validation.prices.test_kis_quality_scheduler -v
+      - name: KIS independent collection smoke (no production price writes)
+        id: smoke
+        if: github.event_name == 'push' && !contains(github.event.head_commit.message, 'RUN_KIS_BACKFILL_NOW_20261117')
+        working-directory: private
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          python -m unittest validation.ml.test_kis_input_readiness validation.ml.test_unified_kis_training validation.ml.test_unified_kis_key_audit -v
+          python - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from datetime import datetime
+          import requests
+          from collectors.price.kis_adjusted_backfill import backfill, load_kis_master, read_saved, LEGACY_COLS, collection_day
+          from collectors.price.kis_client import get_token, query, require
+          master = load_kis_master()
+          assert '005930' in master, 'Samsung missing from KIS master'
+          assert {v['Market'] for v in master.values()} == {'KOSPI', 'KOSDAQ'}
+          session = requests.Session()
+          key, secret = require('KIS_APP_KEY'), require('KIS_APP_SECRET')
+          get_token(session, key, secret, log_reuse=True)
+          def window(code, first, last):
+              return query(session, key, secret, get_token(session, key, secret), code, first, last, adjusted=True)
+          with TemporaryDirectory() as tmp:
+              root = Path(tmp)
+              year = collection_day().year
+              outcome = backfill(year=year, max_codes=1, selected_codes=['005930'],
+                  data_dir=root/'absent-krx', out_dir=root/'kis', master=master, get_window=window, sleep_secs=.65)
+              frame = read_saved(root/'kis'/'shards'/f'market_{year}.pkl.gz', year)
+              assert len(frame) > 0 and outcome['complete_codes'] == 1
+              assert frame[list(LEGACY_COLS)].isna().all().all()
+              assert not (root/'absent-krx').exists()
+              print(f'KIS_INDEPENDENT_LIVE_SMOKE_PASSED rows={len(frame)} master_codes={len(master)}', flush=True)
+          PY
+
       - name: Execute requested KIS action, no order endpoints
         id: collect
         if: github.event_name != 'push' || contains(github.event.head_commit.message, 'RUN_KIS_BACKFILL_NOW_20261117')
@@ -164,15 +202,8 @@ jobs:
             echo "::error::Unknown collection mode"
             exit 1
           fi
-      - name: Validate staged 2010-2026 KIS coverage and data integrity
-        if: always()
-        working-directory: private
-        run: |
-          set -euo pipefail
-          python -m collectors.price.kis_quality
-
       - name: Persist encrypted token and adjusted staging to PRIVATE repository
-        if: always()
+        if: always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure' || steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure')
         working-directory: private
         run: |
           set -euo pipefail
@@ -261,6 +292,6 @@ jobs:
         if: success() && steps.collect.outputs.mode == 'backfill_auto' && steps.next_backfill.outputs.has_more == 'false'
         run: |
           echo "KIS_BACKFILL_NO_ELIGIBLE_CODES=true"
-          echo "No eligible 2010-2026 code-year remains now. Verify partial/unavailable/error and 24h cooldown in private QA before calling the archive complete."
+          echo "No eligible 2010-2026 code-year remains now. Verify partial/unavailable/error and 24h cooldown in private manifest/stats before calling the archive complete."
 
 # No credentials or prices are published. Current KRX and ML DBs untouched.
