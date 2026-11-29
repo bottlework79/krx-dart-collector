@@ -35,5 +35,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- validation/financials/audit_2015_original_results/
-          git diff --cached --quiet || git commit -m "Record independent DART original lease audit"
+          git diff --cached --quiet || git commit -m "Record five-account original review"
           git push origin HEAD:audit-2015-lease-original-20261128
+
+# Targeted remaining 2015 account review after Stage 2 run 79.
