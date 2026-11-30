@@ -1,4 +1,4 @@
-name: DART Stage 2 - 2015 Batch 100
+name: DART Stage 2 - 2015 Full Year
 
 on:
   push:
@@ -16,21 +16,21 @@ concurrency:
 
 jobs:
   dispatch-pilot:
-    # A tagged commit launches the bounded Stage 2 pilot exactly once. Manual workflow_dispatch
+    # A tagged commit launches the full-year Stage 2 sequence exactly once. Manual workflow_dispatch
     # remains available as an explicit operator action.
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[START_DART_STAGE2_BATCH100_2015]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[START_DART_STAGE2_FULL_2015]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Dispatch four sequential Stage 2 batches (100 stocks, 2015)
+      - name: Start sequential Stage 2 processing (entire 2015 universe)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh workflow run financial_inputs.yml --repo "$GITHUB_REPOSITORY" --ref main \
             -f stock_code= -f batch_index=0 -f batch_size=25 -f batch_count=4 \
-            -f retry_incomplete_only=true \
+            -f retry_incomplete_only=true -f continue_year=true \
             -f start_year=2015 -f end_year=2015
-          echo "STAGE2_PILOT_DISPATCHED batch_index=0 batch_size=25 batch_count=4 years=2015..2015 retry_incomplete_only=true"
+          echo "STAGE2_FULL_YEAR_DISPATCHED batch_index=0 batch_size=25 batch_count=4 years=2015..2015 retry_incomplete_only=true"
 
-# Retry incomplete 2015 inputs after full asset and product movement reconciliation.
+# Full 2015 universe; retain verified same-source records and checkpoint each 25-stock batch.
