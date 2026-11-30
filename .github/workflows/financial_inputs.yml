@@ -27,6 +27,16 @@ on:
         required: false
         type: boolean
         default: true
+      continue_year:
+        description: '한 연도 전체를 끝까지 순차 처리 (배치 전용)'
+        required: false
+        type: boolean
+        default: false
+      universe_sha256:
+        description: '자동 연속 처리용 1차 대상 종목 해시 (첫 실행은 공란)'
+        required: false
+        type: string
+        default: ''
       start_year:
         description: 'Start reporting year (inclusive)'
         required: true
@@ -39,6 +49,7 @@ on:
         default: '2026'
 permissions:
   contents: read
+  actions: write
 concurrency:
   group: dart-private-collection
   cancel-in-progress: false
@@ -63,6 +74,7 @@ jobs:
         working-directory: private
         run: python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests
       - name: Process and checkpoint Stage 2 inputs by year
+        id: stage2
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -71,6 +83,8 @@ jobs:
           BATCH_SIZE: ${{ inputs.batch_size }}
           BATCH_COUNT: ${{ inputs.batch_count }}
           RETRY_INCOMPLETE_ONLY: ${{ inputs.retry_incomplete_only }}
+          CONTINUE_YEAR: ${{ inputs.continue_year }}
+          EXPECTED_UNIVERSE_SHA256: ${{ inputs.universe_sha256 }}
           START_YEAR: ${{ inputs.start_year }}
           END_YEAR: ${{ inputs.end_year }}
         run: |
@@ -101,6 +115,36 @@ jobs:
               echo "batch_index must be >=0 and batch_size must be 1..25" >&2
               exit 1
             fi
+          fi
+          # Continuation is opt-in, single-year, and safe to resume. Verify the
+          # ordered Stage 1 universe is unchanged before every chained run.
+          next_batch=""
+          universe_sha256=""
+          if [[ "$CONTINUE_YEAR" == "true" ]]; then
+            if [[ -n "$STOCK_CODE" || "$START_YEAR" != "$END_YEAR" || "$RETRY_INCOMPLETE_ONLY" != "true" ]]; then
+              echo "::error::Full-year continuation requires a single year, batch mode and retry_incomplete_only=true"
+              exit 1
+            fi
+            universe_info=$(python -c 'import hashlib,sys; from analysis.financials.db_adapter import load_database; db=load_database("data/financial_statements",year=int(sys.argv[1])); codes=sorted({str(v["ticker"]).zfill(6) for v in db.values()}); print(len(codes), hashlib.sha256("\\n".join(codes).encode()).hexdigest())' "$START_YEAR") || exit 1
+            read -r universe_count universe_sha256 <<< "$universe_info"
+            if [[ ! "$universe_count" =~ ^[0-9]+$ || ! "$universe_sha256" =~ ^[a-f0-9]{64}$ ]] || (( universe_count == 0 )); then
+              echo "::error::Invalid or empty Stage 1 universe"
+              exit 1
+            fi
+            if [[ -n "$EXPECTED_UNIVERSE_SHA256" && "$EXPECTED_UNIVERSE_SHA256" != "$universe_sha256" ]]; then
+              echo "::error::Stage 1 universe changed; stop indexed continuation to avoid omissions"
+              exit 1
+            fi
+            total_batches=$(( (universe_count + BATCH_SIZE - 1) / BATCH_SIZE ))
+            if (( BATCH_INDEX >= total_batches )); then
+              echo "::error::Batch starts beyond Stage 1 universe"
+              exit 1
+            fi
+            remaining=$(( total_batches - BATCH_INDEX ))
+            if (( BATCH_COUNT > remaining )); then BATCH_COUNT=$remaining; fi
+            next=$(( BATCH_INDEX + BATCH_COUNT ))
+            if (( next < total_batches )); then next_batch=$next; fi
+            echo "STAGE2_FULL_YEAR_PLAN year=$START_YEAR stocks=$universe_count total_batches=$total_batches batch_index=$BATCH_INDEX batch_count=$BATCH_COUNT next_batch=${next_batch:-done}"
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -162,3 +206,25 @@ jobs:
             exit 1
           fi
           echo "STAGE2_ALL_YEARS_COMPLETE"
+          if [[ "$CONTINUE_YEAR" == "true" ]]; then
+            echo "next_batch=$next_batch" >> "$GITHUB_OUTPUT"
+            echo "universe_sha256=$universe_sha256" >> "$GITHUB_OUTPUT"
+            if [[ -z "$next_batch" ]]; then
+              echo "STAGE2_FULL_YEAR_FINAL_BATCH_COMPLETE year=$START_YEAR"
+            fi
+          fi
+      - name: Dispatch next sequential Stage 2 batch range
+        if: ${{ success() && inputs.continue_year && steps.stage2.outputs.next_batch != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_BATCH: ${{ steps.stage2.outputs.next_batch }}
+          UNIVERSE_SHA256: ${{ steps.stage2.outputs.universe_sha256 }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          TARGET_YEAR: ${{ inputs.start_year }}
+        run: |
+          set -euo pipefail
+          gh workflow run financial_inputs.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f stock_code= -f batch_index="$NEXT_BATCH" -f batch_size="$BATCH_SIZE" -f batch_count=4 \
+            -f retry_incomplete_only=true -f continue_year=true -f universe_sha256="$UNIVERSE_SHA256" \
+            -f start_year="$TARGET_YEAR" -f end_year="$TARGET_YEAR"
+          echo "STAGE2_FULL_YEAR_NEXT_DISPATCHED year=$TARGET_YEAR batch_index=$NEXT_BATCH"
