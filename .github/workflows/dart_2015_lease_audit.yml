@@ -1,4 +1,4 @@
-name: DART 2015 borrowing verification blockers (read only)
+name: DART 2015 debt-note representative audit (read only)
 on:
   push:
     branches:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   inspect-debt:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,8 +23,10 @@ jobs:
             data/financial_inputs/2015.pkl.gz
             analysis/financials
           sparse-checkout-cone-mode: false
-      - name: Inspect exact liability-section proof blockers
+      - name: Inspect actual DART liability notes for representative missing accounts
         working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -77,7 +79,49 @@ jobs:
            for b in set(blockers):counts[b]+=1
            if len(set(blockers))==1:one[blockers[0]]+=1
            failed_cases.append(dict(code=k[0],blockers=sorted(set(blockers)),ev_missing=r['ev_inputs'].get('missing'),other_missing=r['status']!='verified'))
-          dump('DEBT_BLOCKERS',dict(total=missing_code_count,multi=C(len(x['blockers']) for x in failed_cases),top=counts.most_common(45),sole=one.most_common(35),top_ids=[(list(k),v) for k,v in keys.most_common(35)],hierarchy=hier_bad))
-          dump('DEBT_EXAMPLES',dict((k,samples[k]) for k,v in labels.most_common(25)))
-          for k,v in hier_samples.items():dump('DEBT_HIERARCHY_SAMPLE',dict(reason=k,samples=v[:2]))
+          
+          # Choose real single-blocker examples; no blanket classifications.
+          targets=['current_liabilities:기타유동부채','current_liabilities:기타유동금융부채','current_liabilities:기타금융부채','noncurrent_liabilities:기타비유동금융부채','current_liabilities:기타지급채무']
+          sel=[]
+          for reason in targets:
+           sel.extend((x['code'],reason) for x in [z for z in failed_cases if z['blockers']==[reason]][:3])
+          
+          import os,urllib.request,urllib.parse,concurrent.futures
+          from analysis.financials.dart_original_extractor import original_zip_texts,TableParser,table_unit_evidence,UNIT_MULTIPLIERS,parse_amount
+          def review(item):
+           code,reason=item;r=db[code,2015,'annual'];f=filing((code,2015,'annual'),r); sec,label=reason.split(':',1); g=e.ordered_bs_sections(f)[sec]; ar=[a for a in g['rows'] if name(a)==label and e._bs_int(a) not in (0,None)]
+           if len(ar)!=1:return dict(code=code,reason=reason,error='anchor_not_unique')
+           pair=e._bs_pair(ar[0],total=True);hits=[]; seen=set()
+           if not pair:return dict(code=code,reason=reason,error='no_pair')
+           try:
+            url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
+            with urllib.request.urlopen(url,timeout=70) as response:body=response.read(35*1024*1024)
+            for filename,raw in original_zip_texts(body):
+             parser=TableParser();parser.feed(raw)
+             for t in parser.tables:
+              if t.get('nested') or t.get('document_scope')!=r['scope']:continue
+              rows=[[normalized(c['text']) for c in rr] for rr in t['rows']]
+              if len(rows)<2 or len(rows)>45 or max(map(len,rows))>10:continue
+              u=table_unit_evidence(t);mul=UNIT_MULTIPLIERS.get(u.get('unit'))
+              if not mul:continue
+              context=normalized(str(t.get('section_label') or '')+' '+str(t.get('local_unit_context') or ''))
+              if not re.search('기타|금융부채|금융상품|채무|차입금',context+' '.join(q[0] for q in rows if q)):continue
+              nums=[[(parse_amount(c) if c!='-' else 0) for c in rr[1:]] for rr in rows if rr]
+              def eq(v,a):return v is not None and abs(v*mul-a)<mul
+              score=0
+              for vals in nums:
+               if any(eq(v,pair[0]) for v in vals) and any(eq(v,pair[1]) for v in vals):score=max(score,6)
+              flat=[x for rr in nums for x in rr]
+              if any(eq(v,pair[0]) for v in flat) and any(eq(v,pair[1]) for v in flat):score=max(score,4)
+              if score==0:continue
+              if '기타' in context and ('부채' in context or '채무' in context):score+=4
+              if any(q[0] in ['합계','소계','계','총계'] for q in rows if q):score+=1
+              sig=str(rows)
+              if sig in seen:continue
+              seen.add(sig)
+              hits.append((score,dict(file=filename,table=t['table_index'],unit=u,context=context[-220:],rows=rows)))
+            return dict(code=code,reason=reason,scope=r['scope'],receipt=r['source_receipt'],anchor=pair,hits=[h for score,h in sorted(hits,key=lambda x:-x[0])[:4]])
+           except Exception as exc:return dict(code=code,reason=reason,error=type(exc).__name__)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+           for result in ex.map(review,sel):dump('DEBT_NOTE_SAMPLE',result)
           PY
