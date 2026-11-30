@@ -1,4 +1,4 @@
-name: DART 2015 borrowing improvement validation (read only)
+name: DART 2015 Stage 2 persisted status snapshot (read only)
 on:
   push:
     branches:
@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 jobs:
-  inspect-debt:
+  inspect-status:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,83 +21,39 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             data/financial_inputs/2015.pkl.gz
-            analysis/financials
-            collectors
-            validation/financials
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: fbf07f669a135fb550aeaffafec75172e010acf4
+          ref: d8250eba7e14057939753c0ef62c6c87886b1824
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: candidate
+          path: snapshot
           persist-credentials: false
           sparse-checkout: |
             data/financial_inputs/2015.pkl.gz
-            analysis/financials
-            collectors
-            validation/financials
           sparse-checkout-cone-mode: false
-      - name: Existing regression tests
-        working-directory: candidate
-        run: |
-          python -m pip install -q pandas requests
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests >/tmp/debt_tests.log 2>&1 || (tail -100 /tmp/debt_tests.log; exit 1)
-          tail -5 /tmp/debt_tests.log
-      - name: Compare all stored 2015 records without writing DB
-        run: |
-          set -euo pipefail
-          cat >/tmp/debt_replay.py <<'PY'
-          import gzip,pickle,json,sys,contextlib,os
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          results={}
-          with open(os.devnull,'w') as null,contextlib.redirect_stdout(null):
-           for k,r in db.items():
-            if k[1:]!=(2015,'annual'):continue
-            f=dict(ticker=k[0],year=k[1],report=k[2],fs_div=r['scope'],rows=r['api_rows'])
-            a=audited_ev_inputs_from_database({k:f},k[0],0,balance_sheet_only=True,original_lease_rows=r.get('original_lease_rows',[]),original_balance_rows=r.get('original_ev_rows',[]))
-            results[k[0]]=dict(inputs=a.get('inputs',{}),saved=r['ev_inputs']['values'],pending=r['pending_items'],status=r['status'],strategy=a.get('balance_evidence',{}).get('borrowings',{}).get('source_strategy'))
-          with open(sys.argv[1],'w') as o:json.dump(results,o)
-          PY
-          (cd baseline && PYTHONPATH=. python /tmp/debt_replay.py /tmp/debt_old.json)
-          (cd candidate && PYTHONPATH=. python /tmp/debt_replay.py /tmp/debt_new.json)
-          python - <<'PY'
-          import json,collections
-          a=json.load(open('/tmp/debt_old.json'));b=json.load(open('/tmp/debt_new.json'))
-          assert set(a)==set(b)
-          old_none=[c for c,r in a.items() if r['saved'].get('borrowings') is None]
-          gains=[c for c in old_none if a[c]['inputs'].get('borrowings') is None and b[c]['inputs'].get('borrowings') is not None]
-          changes=[c for c in a if a[c]['inputs'].get('borrowings') is not None and a[c]['inputs'].get('borrowings')!=b[c]['inputs'].get('borrowings')]
-          other=collections.Counter(k for c in a for k in a[c]['inputs'] if k!='borrowings' and a[c]['inputs'].get(k)!=b[c]['inputs'].get(k))
-          print('DEBT_REPLAY_RESULT',json.dumps(dict(records=len(a),saved_missing=len(old_none),baseline_missing=sum(a[c]['inputs'].get('borrowings') is None for c in a),new_missing=sum(b[c]['inputs'].get('borrowings') is None for c in b),gains=len(gains),gains_pending_one=sum(a[c]['pending']==1 for c in gains),gain_strategies=collections.Counter(b[c]['strategy'] for c in gains),changed=len(changes),changes=[(c,a[c]['inputs'].get('borrowings'),b[c]['inputs'].get('borrowings'),a[c]['status']) for c in changes[:30]],other_changed=other,gain_codes=gains[:30]),ensure_ascii=False))
-          PY
-      - name: Validate actual representative DART notes
-        working-directory: candidate
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: Compare persisted counts, no data writes
         run: |
           python - <<'PY'
-          import gzip,pickle,os,urllib.request,urllib.parse,concurrent.futures,contextlib,json
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          from collectors.financial.collect_inputs import original_ev_balance_inputs
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          codes=["003080","003650","004770","009810","025750","036690","004310","004560","004910","040420","049720","053800","002960","038950","052300"]
-          def download(code):
-           try:
-            r=db[code,2015,'annual']
-            url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-            with urllib.request.urlopen(url,timeout=70) as response:return code,response.read(35*1024*1024),None
-           except Exception as e:return code,None,type(e).__name__
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-           for code,body,error in ex.map(download,codes):
-            if error:print('DEBT_NOTE_REPLAY',code,'download_error',error,flush=True);continue
-            k=(code,2015,'annual');r=db[k];f=dict(ticker=code,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-            try:
-             with open(os.devnull,'w') as null,contextlib.redirect_stdout(null):
-              facts=original_ev_balance_inputs(body,f,lease_receipt=r['source_receipt'])
-              a=audited_ev_inputs_from_database({k:f},code,0,balance_sheet_only=True,original_lease_rows=r.get('original_lease_rows',[]),original_balance_rows=r.get('original_ev_rows',[])+facts)
-             debtfacts=[x for x in facts if x.get('kind')=='borrowings']
-             print('DEBT_NOTE_REPLAY',json.dumps(dict(code=code,amount=a.get('inputs',{}).get('borrowings'),strategy=a.get('balance_evidence',{}).get('borrowings',{}).get('source_strategy'),facts=[(x['amount_krw'],x['source_strategy']) for x in debtfacts]),ensure_ascii=False),flush=True)
-            except Exception as e:print('DEBT_NOTE_REPLAY',code,'parse_error',type(e).__name__,flush=True)
+          import gzip,pickle,json,collections
+          def load(path):
+           with gzip.open(path+'/data/financial_inputs/2015.pkl.gz','rb') as f: d=pickle.load(f)
+           return {k:r for k,r in d.items() if k[1:]==(2015,'annual')}
+          def vals(r):
+           out={**r.get('ratio_inputs',{}),**r.get('ev_inputs',{}).get('values',{})}
+           for kind in ('depreciation','amortization'):
+            amounts={v.get('amount_krw') for v in r.get('original_da_rows',[]) if v.get('kind')==kind and (v.get('approved') is True or v.get('status')=='verified') and v.get('amount_krw') is not None}
+            out[kind]=next(iter(amounts)) if len(amounts)==1 else None
+           return out
+          a=load('baseline');b=load('snapshot')
+          av={k:vals(r) for k,r in a.items()};bv={k:vals(r) for k,r in b.items()}
+          fields=sorted({f for r in av.values() for f in r}|{f for r in bv.values() for f in r})
+          def miss(vs):return {f:sum(r.get(f) is None for r in vs.values()) for f in fields}
+          def stat(d):return dict(collections.Counter(r.get('status') for r in d.values()))
+          both=set(av)&set(bv)
+          gained={f:sum(av[k].get(f) is None and bv[k].get(f) is not None for k in both) for f in fields}
+          regress={f:sum(av[k].get(f) is not None and bv[k].get(f) is None for k in both) for f in fields}
+          changed={f:sum(av[k].get(f) is not None and bv[k].get(f) is not None and av[k][f]!=bv[k][f] for k in both) for f in fields}
+          result=dict(total_before=len(a),total_now=len(b),status_before=stat(a),status_now=stat(b),missing_before=miss(av),missing_now=miss(bv),newly_confirmed=gained,lost=regress,changed_nonnull=changed,records_rewritten=sum(a[k]!=b[k] for k in both),new_verified=sum(a[k].get('status')!='verified' and b[k].get('status')=='verified' for k in both),lost_verified=sum(a[k].get('status')=='verified' and b[k].get('status')!='verified' for k in both))
+          print('STAGE2_STATUS_SNAPSHOT',json.dumps(result,ensure_ascii=False),flush=True)
           PY
