@@ -1,4 +1,4 @@
-name: DART 2015 Stage 2 final persisted status (read only)
+name: DART 2015 short financial assets analysis (read only)
 on:
   push:
     branches:
@@ -8,55 +8,126 @@ on:
 permissions:
   contents: read
 jobs:
-  inspect-status:
+  inspect-assets:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: 002ddfe4f51ac398c3ce0dbd508e458b62d22c76
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: baseline
-          persist-credentials: false
-          sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
-          sparse-checkout-cone-mode: false
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
           ref: b09790b862caa6e1b08c124bd22e6d4470d9c99f
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: snapshot
+          path: private
           persist-credentials: false
           sparse-checkout: |
             data/financial_inputs/2015.pkl.gz
+            analysis/financials
           sparse-checkout-cone-mode: false
-      - name: Compare persisted counts, no data writes
+      - name: Classify unresolved current assets and sample original notes
+        working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import gzip,pickle,json,collections
-          def load(path):
-           with gzip.open(path+'/data/financial_inputs/2015.pkl.gz','rb') as f: d=pickle.load(f)
-           return {k:r for k,r in d.items() if k[1:]==(2015,'annual')}
-          def vals(r):
-           out={k:(v.get('amount_krw') if v.get('status')=='verified' else None) if isinstance(v,dict) else v for k,v in r.get('ratio_inputs',{}).items()}
-           out.update(r.get('ev_inputs',{}).get('values',{}))
-           for kind in ('depreciation','amortization'):
-            if kind in r.get('da_inputs',{}):
-             out[kind]=(r['da_inputs'][kind] or {}).get('amount_krw');continue
-            amounts={v.get('amount_krw') for v in r.get('original_da_rows',[]) if v.get('kind')==kind and (v.get('approved') is True or v.get('status')=='verified') and v.get('amount_krw') is not None}
-            out[kind]=next(iter(amounts)) if len(amounts)==1 else None
-           return out
-          a=load('baseline');b=load('snapshot')
-          av={k:vals(r) for k,r in a.items()};bv={k:vals(r) for k,r in b.items()}
-          fields=sorted({f for r in av.values() for f in r}|{f for r in bv.values() for f in r})
-          def miss(vs):return {f:sum(r.get(f) is None for r in vs.values()) for f in fields}
-          def stat(d):return dict(collections.Counter(r.get('status') for r in d.values()))
-          both=set(av)&set(bv)
-          gained={f:sum(av[k].get(f) is None and bv[k].get(f) is not None for k in both) for f in fields}
-          regress={f:sum(av[k].get(f) is not None and bv[k].get(f) is None for k in both) for f in fields}
-          changed={f:sum(av[k].get(f) is not None and bv[k].get(f) is not None and av[k][f]!=bv[k][f] for k in both) for f in fields}
-          result=dict(total_before=len(a),total_now=len(b),status_before=stat(a),status_now=stat(b),missing_before=miss(av),missing_now=miss(bv),newly_confirmed=gained,lost=regress,changed_nonnull=changed,records_rewritten=sum(a[k]!=b[k] for k in both),new_verified=sum(a[k].get('status')!='verified' and b[k].get('status')=='verified' for k in both),lost_verified=sum(a[k].get('status')=='verified' and b[k].get('status')!='verified' for k in both))
-          print('STAGE2_STATUS_SNAPSHOT',json.dumps(result,ensure_ascii=False),flush=True)
+          import gzip,pickle,json,ast,inspect,re,collections,os,urllib.parse,urllib.request,concurrent.futures
+          from analysis.financials import ev_ebitda_ttm as e
+          from analysis.financials.coverage_core import normalized
+          from analysis.financials.dart_original_extractor import original_zip_texts,TableParser,table_unit_evidence,UNIT_MULTIPLIERS,parse_amount
+          C=collections.Counter
+          with gzip.open('data/financial_inputs/2015.pkl.gz','rb') as f:db=pickle.load(f)
+          sets={}
+          for n in ast.parse(inspect.getsource(e._complete_direct_bs_no_deposits)).body[0].body:
+           if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('safe_names','safe_ids'):
+            sets[n.targets[0].id]=ast.literal_eval(n.value)
+          def name(r):return re.sub(r'^(?:[ⅠⅡⅢⅣⅤⅥ]+|\\d+)[.．]','',normalized(r.get('account_nm')))
+          def ident(r):return str(r.get('account_id') or '').split('_',1)[-1]
+          def filing(k,r):return dict(ticker=k[0],year=k[1],report=k[2],fs_div=r['scope'],rows=r['api_rows'])
+          def emit(marker,x):print(marker,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
+          labels=C();keys=C();single=C();hier=C();hier_examples={};cases=[];allrows=C();by_count=C();direct=[]
+          generic={'기타금융자산','기타유동금융자산','기타금융자산(유동)','금융자산','유동금융자산','유동성금융자산','단기투자자산','단기금융자산','기타유동성금융자산','단기금융상픔'}
+          for k,r in db.items():
+           if k[1:]!=(2015,'annual') or r['ev_inputs']['values'].get('eligible_short_financial_assets') is not None:continue
+           f=filing(k,r);g=e.ordered_bs_sections(f).get('current_assets');block=[];anchors=[]
+           if g:
+            for a in g['rows']:
+             if e._bs_int(a) not in (0,None):allrows[name(a)]+=1
+           h=e._legacy_bs_top_rows(g,'current_assets')
+           if h is None:
+            why='missing_section' if not g else 'hierarchy:'+str(e._reconciled_bs_section(g))+':'+str(e._reconciled_bs_prior(g))
+            hier[why]+=1;block.append(why)
+            if len(hier_examples.setdefault(why,[]))<3 and g:
+             hier_examples[why].append(dict(code=k[0],total=e._bs_pair(g['total'],total=True),rows=[(name(x),ident(x),e._bs_pair(x)) for x in g['rows']]))
+            if g:
+             for x in g['rows']:
+              if name(x) in generic or ident(x)=='OtherCurrentFinancialAssets':
+               if e._bs_pair(x) and e._bs_pair(x)[0]>0:anchors.append((name(x),e._bs_pair(x)))
+           else:
+            top,ch=h
+            for x in top:
+             label,tag=name(x),ident(x);pair=e._bs_pair(x);amt=e._bs_int(x);detail=ch.get(id(x),[])
+             if amt in (None,0):continue
+             safe=tag in sets['safe_ids'] or label in sets['safe_names']
+             if not safe:
+              if tag=='OtherCurrentFinancialAssets' and detail and all(e._bs_pair(v)[0]==0 or name(v) in sets['safe_names']|{'유동당기손익인식금융자산','만기보유금융자산','단기대여금','대손충당금','미수수익','선물거래예치금'} for v in detail):pass
+              else:
+               block.append(label);keys[(label,tag)]+=1
+               if pair and pair[0]>0:anchors.append((label,pair))
+             if any(name(y) in {'단기금융상품','단기금융예치금'} and e._bs_pair(y)[0]!=0 for y in detail):block.append('deposit_child:'+label)
+           if not block:block=['already_zero_proof' if e._complete_direct_bs_no_deposits(e.ordered_bs_sections(f)) else 'other_reject']
+           by_count[len(set(block))]+=1
+           for label in set(block):labels[label]+=1
+           if len(set(block))==1:single[block[0]]+=1
+           cases.append(dict(code=k[0],blockers=sorted(set(block)),anchors=anchors,scope=r['scope']))
+          emit('ASSET_BLOCKERS',dict(missing=len(cases),top=labels.most_common(35),single=single.most_common(25),tags=[(n,i,v) for (n,i),v in keys.most_common(30)],hierarchy=hier,blocker_counts=by_count,raw_top=allrows.most_common(25)))
+          for why,examples in hier_examples.items():emit('ASSET_HIERARCHY',dict(reason=why,examples=examples))
+          sel=[]
+          # Prefer isolated blockers, then cover common multi-bucket and hierarchy cases.
+          for label,_ in labels.most_common(10):
+           matches=[x for x in cases if label in x['blockers'] and any(y[0]==label for y in x['anchors'])]
+           matches.sort(key=lambda x:(len(x['blockers']),x['code']))
+           for x in matches[:2]:
+            if x['code'] not in {z['code'] for z in sel}:sel.append(x)
+           if len(sel)>=15:break
+          if len(sel)<15:
+           for x in cases:
+            if x['anchors'] and x['code'] not in {z['code'] for z in sel}:sel.append(x)
+            if len(sel)>=15:break
+          sel=sel[:15]
+          def review(x):
+           code=x['code'];r=db[code,2015,'annual']
+           try:
+            url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
+            with urllib.request.urlopen(url,timeout=70) as response:body=response.read(35*1024*1024)
+            hits=[];seen=set()
+            for filename,raw in original_zip_texts(body):
+             parser=TableParser();parser.feed(raw)
+             for t in parser.tables:
+              if t.get('nested') or t.get('document_scope')!=r['scope']:continue
+              rows=[[normalized(c['text']) for c in rr] for rr in t['rows']]
+              if len(rows)<2 or len(rows)>35 or max(map(len,rows))>12:continue
+              unit=table_unit_evidence(t);mul=UNIT_MULTIPLIERS.get(unit.get('unit'))
+              if not mul:continue
+              ctx=normalized(str(t.get('section_label') or '')+' '+str(t.get('local_unit_context') or ''))
+              if not re.search('금융자산|자산|금융상품|채권|금융기관|예금|예치금|투자',ctx+' '.join(rr[0] for rr in rows if rr)):continue
+              nums=[[(parse_amount(c) if c!='-' else 0) for c in rr[1:]] for rr in rows if rr]
+              flat=[v for rr in nums for v in rr]
+              def eq(v,a):return v is not None and abs(v*mul-a)<mul
+              best=0;matched=[]
+              for label,pair in x['anchors']:
+               if not pair or pair[0]==0:continue
+               if not (any(eq(v,pair[0]) for v in flat) and any(eq(v,pair[1]) for v in flat)):continue
+               score=3
+               if any(any(eq(v,pair[0]) for v in rr) and any(eq(v,pair[1]) for v in rr) for rr in nums):score+=4
+               if label in ctx:score+=3
+               if '금융' in ctx or '채권' in ctx:score+=1
+               if any(rr[0] in ['합계','소계','계','총계'] for rr in rows if rr):score+=1
+               best=max(best,score);matched.append(label)
+              if not best:continue
+              sig=str(rows)
+              if sig in seen:continue
+              seen.add(sig);hits.append((best,dict(file=filename,table=t['table_index'],unit=unit.get('unit'),context=ctx[-180:],matched=matched,rows=rows[:18],row_count=len(rows))))
+            return dict(code=code,scope=r['scope'],receipt=r['source_receipt'],blockers=x['blockers'],anchors=x['anchors'],hits=[h for score,h in sorted(hits,key=lambda x:-x[0])[:2]])
+           except Exception as err:return dict(code=code,error=type(err).__name__)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+           for x in ex.map(review,sel):emit('ASSET_NOTE_SAMPLE',x)
           PY
