@@ -1,4 +1,4 @@
-name: DART 2015 debt-note representative audit (read only)
+name: DART 2015 borrowing improvement validation (read only)
 on:
   push:
     branches:
@@ -10,118 +10,94 @@ permissions:
 jobs:
   inspect-debt:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: main
+          ref: 002ddfe4f51ac398c3ce0dbd508e458b62d22c76
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: private
+          path: baseline
           persist-credentials: false
           sparse-checkout: |
             data/financial_inputs/2015.pkl.gz
             analysis/financials
+            collectors
+            validation/financials
           sparse-checkout-cone-mode: false
-      - name: Inspect actual DART liability notes for representative missing accounts
-        working-directory: private
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: fbf07f669a135fb550aeaffafec75172e010acf4
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: |
+            data/financial_inputs/2015.pkl.gz
+            analysis/financials
+            collectors
+            validation/financials
+          sparse-checkout-cone-mode: false
+      - name: Existing regression tests
+        working-directory: candidate
+        run: |
+          python -m pip install -q pandas requests
+          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests >/tmp/debt_tests.log 2>&1 || (tail -100 /tmp/debt_tests.log; exit 1)
+          tail -5 /tmp/debt_tests.log
+      - name: Compare all stored 2015 records without writing DB
+        run: |
+          set -euo pipefail
+          cat >/tmp/debt_replay.py <<'PY'
+          import gzip,pickle,json,sys,contextlib,os
+          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
+          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
+          results={}
+          with open(os.devnull,'w') as null,contextlib.redirect_stdout(null):
+           for k,r in db.items():
+            if k[1:]!=(2015,'annual'):continue
+            f=dict(ticker=k[0],year=k[1],report=k[2],fs_div=r['scope'],rows=r['api_rows'])
+            a=audited_ev_inputs_from_database({k:f},k[0],0,balance_sheet_only=True,original_lease_rows=r.get('original_lease_rows',[]),original_balance_rows=r.get('original_ev_rows',[]))
+            results[k[0]]=dict(inputs=a.get('inputs',{}),saved=r['ev_inputs']['values'],pending=r['pending_items'],status=r['status'],strategy=a.get('balance_evidence',{}).get('borrowings',{}).get('source_strategy'))
+          with open(sys.argv[1],'w') as o:json.dump(results,o)
+          PY
+          (cd baseline && PYTHONPATH=. python /tmp/debt_replay.py /tmp/debt_old.json)
+          (cd candidate && PYTHONPATH=. python /tmp/debt_replay.py /tmp/debt_new.json)
+          python - <<'PY'
+          import json,collections
+          a=json.load(open('/tmp/debt_old.json'));b=json.load(open('/tmp/debt_new.json'))
+          assert set(a)==set(b)
+          old_none=[c for c,r in a.items() if r['saved'].get('borrowings') is None]
+          gains=[c for c in old_none if a[c]['inputs'].get('borrowings') is None and b[c]['inputs'].get('borrowings') is not None]
+          changes=[c for c in a if a[c]['inputs'].get('borrowings') is not None and a[c]['inputs'].get('borrowings')!=b[c]['inputs'].get('borrowings')]
+          other=collections.Counter(k for c in a for k in a[c]['inputs'] if k!='borrowings' and a[c]['inputs'].get(k)!=b[c]['inputs'].get(k))
+          print('DEBT_REPLAY_RESULT',json.dumps(dict(records=len(a),saved_missing=len(old_none),baseline_missing=sum(a[c]['inputs'].get('borrowings') is None for c in a),new_missing=sum(b[c]['inputs'].get('borrowings') is None for c in b),gains=len(gains),gains_pending_one=sum(a[c]['pending']==1 for c in gains),gain_strategies=collections.Counter(b[c]['strategy'] for c in gains),changed=len(changes),changes=[(c,a[c]['inputs'].get('borrowings'),b[c]['inputs'].get('borrowings'),a[c]['status']) for c in changes[:30]],other_changed=other,gain_codes=gains[:30]),ensure_ascii=False))
+          PY
+      - name: Validate actual representative DART notes
+        working-directory: candidate
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
-          set -euo pipefail
           python - <<'PY'
-          import gzip,pickle,collections,json,ast,inspect,re
-          from analysis.financials import ev_ebitda_ttm as e
-          from analysis.financials.coverage_core import normalized
-          C=collections.Counter
-          p='data/financial_inputs/2015.pkl.gz'
-          with gzip.open(p,'rb') as f: db=pickle.load(f)
-          fn=ast.parse(inspect.getsource(e._complete_direct_bs_debt))
-          sets={}
-          for n in fn.body[0].body:
-           if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('debt_names','safe_names','safe_ids'):
-            sets[n.targets[0].id]=ast.literal_eval(n.value)
-          def filing(k,r):return dict(ticker=k[0],year=k[1],report=k[2],fs_div=r['scope'],rows=r['api_rows'])
-          def name(r):return re.sub(r'^(?:[ⅠⅡⅢⅣⅤⅥ]+|\\d+)[.．]','',normalized(r.get('account_nm')))
-          def identifier(r):return str(r.get('account_id') or '').split('_',1)[-1]
-          def dump(k,x):print(k,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
-          counts=C();labels=C();keys=C();one=C();hier_bad=C();hier_samples={};samples={};failed_cases=[];missing_code_count=0
-          for k,r in db.items():
-           if k[1:]!=(2015,'annual') or r['ev_inputs']['values'].get('borrowings') is not None:continue
-           missing_code_count+=1
-           f=filing(k,r);ss=e.ordered_bs_sections(f)
-           blockers=[]
-           for sec in ('current_liabilities','noncurrent_liabilities'):
-            g=ss.get(sec)
-            if not g:
-             blockers.append(sec+':missing_section');continue
-            cur=e._reconciled_bs_section(g);prior=e._reconciled_bs_prior(g)
-            h=e._legacy_bs_top_rows(g,sec)
-            if h is None:
-             kind=sec+':hierarchy:'+str(cur)+':'+str(prior)
-             blockers.append(kind);hier_bad[kind]+=1
-             if len(hier_samples.setdefault(kind,[]))<3:
-              hier_samples[kind].append(dict(code=k[0],total=e._bs_pair(g['total'],total=True),rows=[(name(a),identifier(a),e._bs_pair(a)) for a in g['rows']]))
-             continue
-            top,ch=h
-            for a in top:
-             n=name(a);i=identifier(a);amt=e._bs_int(a)
-             if n in sets['debt_names']:
-              if id(a) in ch: blockers.append(sec+':debt_parent_child:'+n)
-              continue
-             if (amt not in (None,0) and (i not in sets['safe_ids'] and n not in sets['safe_names'] or n=='초과청구공사' and id(a) not in ch)):
-              label=sec+':'+n
-              blockers.append(label);labels[label]+=1;keys[(n,i)]+=1
-              if len(samples.setdefault(label,[]))<4:samples[label].append(k[0])
-           if not blockers:
-            if e._complete_direct_bs_debt(ss) is None: blockers.append('other_reject')
-            else: blockers.append('already_proof_exists')
-           for b in set(blockers):counts[b]+=1
-           if len(set(blockers))==1:one[blockers[0]]+=1
-           failed_cases.append(dict(code=k[0],blockers=sorted(set(blockers)),ev_missing=r['ev_inputs'].get('missing'),other_missing=r['status']!='verified'))
-          
-          # Choose real single-blocker examples; no blanket classifications.
-          targets=['current_liabilities:기타유동부채','current_liabilities:기타유동금융부채','current_liabilities:기타금융부채','noncurrent_liabilities:기타비유동금융부채','current_liabilities:기타지급채무']
-          sel=[]
-          for reason in targets:
-           sel.extend((x['code'],reason) for x in [z for z in failed_cases if z['blockers']==[reason]][:3])
-          
-          import os,urllib.request,urllib.parse,concurrent.futures
-          from analysis.financials.dart_original_extractor import original_zip_texts,TableParser,table_unit_evidence,UNIT_MULTIPLIERS,parse_amount
-          def review(item):
-           code,reason=item;r=db[code,2015,'annual'];f=filing((code,2015,'annual'),r); sec,label=reason.split(':',1); g=e.ordered_bs_sections(f)[sec]; ar=[a for a in g['rows'] if name(a)==label and e._bs_int(a) not in (0,None)]
-           if len(ar)!=1:return dict(code=code,reason=reason,error='anchor_not_unique')
-           pair=e._bs_pair(ar[0],total=True);hits=[]; seen=set()
-           if not pair:return dict(code=code,reason=reason,error='no_pair')
+          import gzip,pickle,os,urllib.request,urllib.parse,concurrent.futures,contextlib,json
+          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
+          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
+          codes=["003080","003650","004770","009810","025750","036690","004310","004560","004910","040420","049720","053800","002960","038950","052300"]
+          def download(code):
            try:
+            r=db[code,2015,'annual']
             url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-            with urllib.request.urlopen(url,timeout=70) as response:body=response.read(35*1024*1024)
-            for filename,raw in original_zip_texts(body):
-             parser=TableParser();parser.feed(raw)
-             for t in parser.tables:
-              if t.get('nested') or t.get('document_scope')!=r['scope']:continue
-              rows=[[normalized(c['text']) for c in rr] for rr in t['rows']]
-              if len(rows)<2 or len(rows)>45 or max(map(len,rows))>10:continue
-              u=table_unit_evidence(t);mul=UNIT_MULTIPLIERS.get(u.get('unit'))
-              if not mul:continue
-              context=normalized(str(t.get('section_label') or '')+' '+str(t.get('local_unit_context') or ''))
-              if not re.search('기타|금융부채|금융상품|채무|차입금',context+' '.join(q[0] for q in rows if q)):continue
-              nums=[[(parse_amount(c) if c!='-' else 0) for c in rr[1:]] for rr in rows if rr]
-              def eq(v,a):return v is not None and abs(v*mul-a)<mul
-              score=0
-              for vals in nums:
-               if any(eq(v,pair[0]) for v in vals) and any(eq(v,pair[1]) for v in vals):score=max(score,6)
-              flat=[x for rr in nums for x in rr]
-              if any(eq(v,pair[0]) for v in flat) and any(eq(v,pair[1]) for v in flat):score=max(score,4)
-              if score==0:continue
-              if '기타' in context and ('부채' in context or '채무' in context):score+=4
-              if any(q[0] in ['합계','소계','계','총계'] for q in rows if q):score+=1
-              sig=str(rows)
-              if sig in seen:continue
-              seen.add(sig)
-              hits.append((score,dict(file=filename,table=t['table_index'],unit=u,context=context[-220:],rows=rows)))
-            return dict(code=code,reason=reason,scope=r['scope'],receipt=r['source_receipt'],anchor=pair,hits=[h for score,h in sorted(hits,key=lambda x:-x[0])[:4]])
-           except Exception as exc:return dict(code=code,reason=reason,error=type(exc).__name__)
+            with urllib.request.urlopen(url,timeout=70) as response:return code,response.read(35*1024*1024),None
+           except Exception as e:return code,None,type(e).__name__
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-           for result in ex.map(review,sel):dump('DEBT_NOTE_SAMPLE',result)
+           for code,body,error in ex.map(download,codes):
+            if error:print('DEBT_NOTE_REPLAY',code,'download_error',error,flush=True);continue
+            k=(code,2015,'annual');r=db[k];f=dict(ticker=code,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
+            try:
+             with open(os.devnull,'w') as null,contextlib.redirect_stdout(null):
+              facts=original_ev_balance_inputs(body,f,lease_receipt=r['source_receipt'])
+              a=audited_ev_inputs_from_database({k:f},code,0,balance_sheet_only=True,original_lease_rows=r.get('original_lease_rows',[]),original_balance_rows=r.get('original_ev_rows',[])+facts)
+             debtfacts=[x for x in facts if x.get('kind')=='borrowings']
+             print('DEBT_NOTE_REPLAY',json.dumps(dict(code=code,amount=a.get('inputs',{}).get('borrowings'),strategy=a.get('balance_evidence',{}).get('borrowings',{}).get('source_strategy'),facts=[(x['amount_krw'],x['source_strategy']) for x in debtfacts]),ensure_ascii=False),flush=True)
+            except Exception as e:print('DEBT_NOTE_REPLAY',code,'parse_error',type(e).__name__,flush=True)
           PY
