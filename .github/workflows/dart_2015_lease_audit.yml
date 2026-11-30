@@ -1,4 +1,4 @@
-name: DART original filing lease audit (read only)
+name: DART 2015 full-year Stage 2 completeness audit (read only)
 on:
   push:
     branches:
@@ -8,38 +8,97 @@ on:
 permissions:
   contents: read
 jobs:
-  inspect-originals:
+  inspect-saved-inputs:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
-      - name: Checkout isolated private audit branch
+      - name: Checkout only the 2015 private input database (read only)
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: audit-2015-lease-original-20261128
+          ref: main
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
-          persist-credentials: true
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Scan DART original documents without changing financial inputs
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: python validation/financials/audit_2015_lease_original.py
-      - name: Save report on private audit branch only
+          persist-credentials: false
+          sparse-checkout: |
+            data/financial_inputs/2015.pkl.gz
+          sparse-checkout-cone-mode: false
+      - name: Aggregate missing accounts, scope, source and candidate reasons
         working-directory: private
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- validation/financials/audit_2015_original_results/
-          git diff --cached --quiet || git commit -m "Record remaining original narrative review"
-          git push origin HEAD:audit-2015-lease-original-20261128
-
-# Targeted remaining 2015 account review after Stage 2 run 79.
-
-# Comparative audit of 2014, 2015 and 2016 filings.
-
-# Review the narrative account labels and restructuring notes.
+          python - <<'PY'
+          import gzip,pickle,collections,json,re,sys
+          from pathlib import Path
+          path=Path(sys.argv[1] if len(sys.argv)>1 else 'data/financial_inputs/2015.pkl.gz')
+          with gzip.open(path,'rb') as f: db=pickle.load(f)
+          R=[(k,r) for k,r in db.items() if isinstance(k,tuple) and len(k)==3 and k[1]==2015 and k[2]=='annual']
+          EV=('borrowings','lease_liabilities','noncontrolling_interest','cash','eligible_short_financial_assets')
+          DA=('depreciation','amortization')
+          ratio_keys=sorted({a for _,r in R for a in r.get('ratio_inputs',{})})
+          # Cash exists in both EV and ratio; count independently and union below.
+          def verified_ratio(r,k):
+           v=r.get('ratio_inputs',{}).get(k,{}) or {}
+           return v.get('status')=='verified' and v.get('amount_krw') is not None
+          def miss(r):
+           ev=[k for k in EV if (r.get('ev_inputs',{}).get('values',{}) or {}).get(k) is None]
+           da=[k for k in DA if (r.get('da_inputs',{}).get(k,{}) or {}).get('amount_krw') is None]
+           ratio=[k for k in ratio_keys if not verified_ratio(r,k)]
+           return ev,da,ratio
+          c=collections.Counter
+          def dump(key,obj): print(key,json.dumps(obj,ensure_ascii=False,separators=(',',':')),flush=True)
+          status=c(r.get('status','unknown') for _,r in R)
+          fields={g:c(a for _,r in R for a in miss(r)[i]) for i,g in enumerate(('ev','da','ratio'))}
+          scopes=c(str(r.get('scope')) for _,r in R)
+          scope_status={s:c(r.get('status') for _,r in R if str(r.get('scope'))==s) for s in scopes}
+          fetch_all=c(str(r.get('original_fetch_error')) for _,r in R)
+          fetch_partial=c(str(r.get('original_fetch_error')) for _,r in R if r.get('status')!='verified')
+          combos=c(tuple(sorted(set(e+d+v))) for _,r in R for e,d,v in [miss(r)] if e or d or v)
+          group_counts=c('+'.join(n for n,x in zip(('EV','DA','ratio'),miss(r)) if x) or 'none' for _,r in R)
+          by_count=c(len(set(sum((list(x) for x in miss(r)),[]))) for _,r in R)
+          lease_zero=sum((r.get('ev_inputs',{}).get('balance_evidence',{}).get('lease_liabilities',{}) or {}).get('status')=='assumed' for _,r in R)
+          combined=sum(bool((r.get('combined_da') or {}).get('approved')) for _,r in R)
+          ready=c()
+          for _,r in R:
+           ev,da,ra=miss(r)
+           eb=(not da or bool((r.get('combined_da') or {}).get('approved'))) and verified_ratio(r,'operating_profit')
+           for k,test in [('ev_inputs',not ev),('ebitda_inputs',eb),('ev_ebitda_inputs',not ev and eb),('per_profit_input',verified_ratio(r,'parent_net_income')),('pbr_equity_input',verified_ratio(r,'parent_equity')),('fcf_inputs',all(verified_ratio(r,a) for a in ('operating_cashflow','capex_ppe','capex_intangible')))]: ready[k]+=bool(test)
+          dump('AUDIT_SUMMARY',dict(total=len(R),unique_stocks=len({k[0] for k,r in R}),status=status,fields=fields,scope=scopes,scope_status=scope_status,fetch_all=fetch_all,fetch_partial=fetch_partial,groups=group_counts,by_count=by_count,lease_assumed_zero=lease_zero,combined_da_approved=combined,ready=ready))
+          dump('AUDIT_COMBOS',[dict(fields=list(t),count=n) for t,n in combos.most_common(18)])
+          # For each frequent missing field, report API related account captions and
+          # original candidates; these are clues, not verified missing-account amounts.
+          patterns={
+           'borrowings':('BS',r'차입|사채|회사채|회생채무|금융부채|borrow|bond'),
+           'eligible_short_financial_assets':('BS',r'금융상품|금융자산|투자자산|예치|예금|financialasset|financialinstrument|termdeposit'),
+           'depreciation':('CF',r'감가상각|depreciation'),
+           'amortization':('CF',r'무형자산상각|무형자산의상각|상각비|amorti'),
+           'capex_intangible':('CF',r'무형자산|개발비|산업재산권|intangible'),
+           'capex_ppe':('CF',r'유형자산|건물|기계장치|토지|설비|propertyplant'),
+           'finance_costs':('IS,CIS',r'금융비용|이자비용|금융원가|financecost|interestexpense'),
+           'parent_net_income':('IS,CIS',r'지배|순이익|순손실|profitloss'),
+           'parent_equity':('BS',r'지배|자본총계|equity')
+          }
+          all_missing=c()
+          for _,r in R:
+           for a in set(sum((list(x) for x in miss(r)),[])):all_missing[a]+=1
+          for field,number in all_missing.most_common():
+           if field not in patterns:continue
+           stm,pat=patterns[field]
+           samples=[]; captions=c(); tags=c(); candidate_reasons=c(); fetch=c(); scopes=c(); row_exists=0; has_amount=0; ev_components=c()
+           for k,r in R:
+            if field not in set(sum((list(x) for x in miss(r)),[])):continue
+            if len(samples)<6:samples.append(k[0])
+            fetch[str(r.get('original_fetch_error'))]+=1;scopes[str(r.get('scope'))]+=1
+            matching=[a for a in r.get('api_rows',[]) if a.get('sj_div') in stm.split(',') and re.search(pat,str(a.get('account_nm',''))+' '+str(a.get('account_id','')),re.I)]
+            row_exists+=bool(matching);has_amount+=any(a.get('thstrm_amount') not in (None,'','-') for a in matching)
+            for name in {re.sub(r'\s+','',str(a.get('account_nm',''))) for a in matching}:captions[name]+=1
+            for tag in {str(a.get('account_id','')) for a in matching}:tags[tag]+=1
+            if field in DA:
+             cand=[a for a in r.get('original_da_rows',[]) if a.get('kind')==field]
+             if not cand:candidate_reasons['no_saved_original_candidate']+=1
+             for reason in {str(a.get('validation_reason') or a.get('validation_status') or 'unspecified') for a in cand}:candidate_reasons[reason]+=1
+            if field in EV:
+             for key,val in (r.get('ev_inputs',{}).get('debt_components') or {}).items():
+              if val is None:ev_components[key]+=1
+           dump('AUDIT_FIELD',dict(field=field,count=number,scope=scopes,fetch=fetch,related_api_rows=row_exists,related_api_amount=has_amount,top_captions=captions.most_common(10),top_tags=tags.most_common(6),original_candidate_reasons=candidate_reasons,debt_component_null=ev_components,sample_codes=samples))
+          PY
