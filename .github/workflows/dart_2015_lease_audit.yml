@@ -1,4 +1,4 @@
-name: DART 2015 Stage 2 persisted status snapshot (read only)
+name: DART 2015 Stage 2 final persisted status (read only)
 on:
   push:
     branches:
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: d8250eba7e14057939753c0ef62c6c87886b1824
+          ref: b09790b862caa6e1b08c124bd22e6d4470d9c99f
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: snapshot
           persist-credentials: false
@@ -40,8 +40,11 @@ jobs:
            with gzip.open(path+'/data/financial_inputs/2015.pkl.gz','rb') as f: d=pickle.load(f)
            return {k:r for k,r in d.items() if k[1:]==(2015,'annual')}
           def vals(r):
-           out={**r.get('ratio_inputs',{}),**r.get('ev_inputs',{}).get('values',{})}
+           out={k:(v.get('amount_krw') if v.get('status')=='verified' else None) if isinstance(v,dict) else v for k,v in r.get('ratio_inputs',{}).items()}
+           out.update(r.get('ev_inputs',{}).get('values',{}))
            for kind in ('depreciation','amortization'):
+            if kind in r.get('da_inputs',{}):
+             out[kind]=(r['da_inputs'][kind] or {}).get('amount_krw');continue
             amounts={v.get('amount_krw') for v in r.get('original_da_rows',[]) if v.get('kind')==kind and (v.get('approved') is True or v.get('status')=='verified') and v.get('amount_krw') is not None}
             out[kind]=next(iter(amounts)) if len(amounts)==1 else None
            return out
