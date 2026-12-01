@@ -1,4 +1,4 @@
-name: DART 2015 100-stock candidate regression (read only)
+name: DART 2015 100-stock final guarded regression (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 2024bb15cc05287bcdf714a7d3b9aff2ff80c000
+          ref: 5b84afd79ab864b04ce4a835b07828e6c6fda56a
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
