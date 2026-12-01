@@ -83,7 +83,7 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import collections,concurrent.futures,contextlib,gzip,io,json,os,pickle,urllib.parse,urllib.request
+          import collections,concurrent.futures,contextlib,gzip,io,json,os,pickle,multiprocessing,urllib.parse,urllib.request
           from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
           from collectors.financial.collect_inputs import original_ev_balance_inputs
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
@@ -104,7 +104,7 @@ jobs:
                   if len(p)==1:return dict(code=c,field=k,status='verified',amount_krw=p[0]['amount_krw'],method=p[0]['source_strategy'])
                   return dict(code=c,field=k,status='pending')
               except Exception as e:return dict(code=c,field=k,status='error',error=type(e).__name__)
-          with concurrent.futures.ProcessPoolExecutor(max_workers=6) as ex:
+          with concurrent.futures.ProcessPoolExecutor(max_workers=6,mp_context=multiprocessing.get_context('fork')) as ex:
               results=list(ex.map(work,cases))
           print('ASSET_DEBT_ORIGINAL_REPLAY',json.dumps(dict(counts=collections.Counter((x['field']+' '+x['status']) for x in results),rows=results),ensure_ascii=False),flush=True)
           PY
