@@ -35,3 +35,5 @@ jobs:
 
 # Full 2015 universe; retain verified same-source records and checkpoint each 25-stock batch.
 # 2026-11-30: retry incomplete 2015 records using improved D&A and short financial asset verification (private d09cf0bf).
+
+# 2026-12-01: retry incomplete 2015 using reconciled short financial asset and borrowing rules (private 40efc025).
