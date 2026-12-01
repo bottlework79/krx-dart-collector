@@ -1,4 +1,4 @@
-name: DART 2015 asset and borrowing source validation (read only)
+name: DART 2015 full-year retry final comparison (read only)
 on:
   push:
     branches:
@@ -10,22 +10,17 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 40efc025e645f44b240da08eb2d7200bbd6d6d82
+          ref: 5cfd9f933990b6b94368cf98faf5d6deb7f177c5
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: private
+          path: current
           persist-credentials: false
-          fetch-depth: 2
           sparse-checkout: |
             data/financial_inputs/2015.pkl.gz
-            analysis/financials
-            collectors/financial
-            collectors/dart/collect_original_evidence.py
-            validation/financials
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@v4
         with:
@@ -35,76 +30,44 @@ jobs:
           path: baseline
           persist-credentials: false
           sparse-checkout: |
-            analysis/financials/ev_ebitda_ttm.py
-            collectors/financial/collect_inputs.py
+            data/financial_inputs/2015.pkl.gz
           sparse-checkout-cone-mode: false
-      - name: Compare all annual balance-sheet inputs before and after, without DB writes
-        working-directory: private
-        run: |
-          cat >/tmp/ba_replay.py <<'PY'
-          import gzip,pickle,json,collections,sys
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          result={}
-          for k,r in sorted(db.items()):
-              if k[1:]!=(2015,'annual'):continue
-              f=dict(ticker=k[0],year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-              a=audited_ev_inputs_from_database({k:f},k[0],0,balance_sheet_only=True,
-                    original_lease_rows=r.get('original_lease_rows',[]),original_balance_rows=r.get('original_ev_rows',[]))
-              result[k[0]]=dict(before=r.get('ev_inputs',{}).get('values',{}),after=a.get('inputs',{}))
-          json.dump(result,open(sys.argv[1],'w'))
-          PY
-          PYTHONPATH=. python /tmp/ba_replay.py /tmp/ba_after.json
-          cp analysis/financials/ev_ebitda_ttm.py /tmp/candidate_ev.py
-          cp collectors/financial/collect_inputs.py /tmp/candidate_collect.py
-          cp ../baseline/analysis/financials/ev_ebitda_ttm.py analysis/financials/ev_ebitda_ttm.py
-          cp ../baseline/collectors/financial/collect_inputs.py collectors/financial/collect_inputs.py
-          PYTHONPATH=. python /tmp/ba_replay.py /tmp/ba_before.json
-          cp /tmp/candidate_ev.py analysis/financials/ev_ebitda_ttm.py
-          cp /tmp/candidate_collect.py collectors/financial/collect_inputs.py
-          python - <<'PY'
-          import json,collections
-          old=json.load(open('/tmp/ba_before.json'));new=json.load(open('/tmp/ba_after.json'))
-          gained=[];changed=[];lost=[];saved_diff=[]
-          for c,r in new.items():
-              for k,v in r['after'].items():
-                  o=old[c]['after'].get(k)
-                  if v==o:continue
-                  if o is None and v is not None:gained.append((c,k,v))
-                  elif v is None:lost.append((c,k,o))
-                  else:changed.append((c,k,o,v))
-                  saved=r['before'].get(k)
-                  if saved is not None and saved!=v:saved_diff.append((c,k,saved,v))
-          print('ASSET_DEBT_REPLAY',json.dumps(dict(records=len(new),gained=collections.Counter(x[1] for x in gained),codes=gained,changed=changed,lost=lost,existing_saved_value_discrepancies=saved_diff),ensure_ascii=False),flush=True)
-          PY
-      - name: Freshly re-read 40 representative original reports and verify source
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: Compare persisted Stage 2 input values and statuses
         run: |
           python - <<'PY'
-          import collections,concurrent.futures,contextlib,gzip,io,json,os,pickle,multiprocessing,urllib.parse,urllib.request
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          from collectors.financial.collect_inputs import original_ev_balance_inputs
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          cases=json.loads("[{\"code\":\"003070\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"004080\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"005610\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"009450\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"011780\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"014440\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"002320\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"005290\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"002720\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"004150\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"004560\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"023150\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"051600\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"060370\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"005440\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"016090\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"036800\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"052400\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"070300\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"104040\",\"field\":\"eligible_short_financial_assets\"},{\"code\":\"009680\",\"field\":\"borrowings\"},{\"code\":\"016880\",\"field\":\"borrowings\"},{\"code\":\"011560\",\"field\":\"borrowings\"},{\"code\":\"025000\",\"field\":\"borrowings\"},{\"code\":\"032960\",\"field\":\"borrowings\"},{\"code\":\"035420\",\"field\":\"borrowings\"},{\"code\":\"056080\",\"field\":\"borrowings\"},{\"code\":\"065950\",\"field\":\"borrowings\"},{\"code\":\"003080\",\"field\":\"borrowings\"},{\"code\":\"030520\",\"field\":\"borrowings\"},{\"code\":\"033540\",\"field\":\"borrowings\"},{\"code\":\"045100\",\"field\":\"borrowings\"},{\"code\":\"052220\",\"field\":\"borrowings\"},{\"code\":\"127710\",\"field\":\"borrowings\"},{\"code\":\"002460\",\"field\":\"borrowings\"},{\"code\":\"003200\",\"field\":\"borrowings\"},{\"code\":\"004540\",\"field\":\"borrowings\"},{\"code\":\"004990\",\"field\":\"borrowings\"},{\"code\":\"005800\",\"field\":\"borrowings\"},{\"code\":\"013720\",\"field\":\"borrowings\"}]")
-          def work(x):
-              c,k=x['code'],x['field']
-              r=db[(c,2015,'annual')]
-              f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-              a=audited_ev_inputs_from_database({(c,2015,'annual'):f},c,0,balance_sheet_only=True)
-              val=a.get('inputs',{}).get(k)
-              if val is not None:return dict(code=c,field=k,status='verified',amount_krw=val,method='API')
-              try:
-                  u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-                  with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
-                  with contextlib.redirect_stdout(io.StringIO()):
-                      found=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
-                  p=[v for v in found if v.get('kind')==k and v.get('status')=='verified']
-                  if len(p)==1:return dict(code=c,field=k,status='verified',amount_krw=p[0]['amount_krw'],method=p[0]['source_strategy'])
-                  return dict(code=c,field=k,status='pending')
-              except Exception as e:return dict(code=c,field=k,status='error',error=type(e).__name__)
-          with concurrent.futures.ProcessPoolExecutor(max_workers=6,mp_context=multiprocessing.get_context('fork')) as ex:
-              results=list(ex.map(work,cases))
-          print('ASSET_DEBT_ORIGINAL_REPLAY',json.dumps(dict(counts=collections.Counter((x['field']+' '+x['status']) for x in results),rows=results),ensure_ascii=False),flush=True)
+          import collections,gzip,json,pickle
+          C=collections.Counter
+          def load(path):
+              return {k:v for k,v in pickle.load(gzip.open(path+'/data/financial_inputs/2015.pkl.gz','rb')).items() if k[1:]==(2015,'annual')}
+          def values(r):
+              d={}
+              for k in ('depreciation','amortization'):
+                  if k in r.get('da_inputs',{}):
+                      d[k]=r['da_inputs'][k].get('amount_krw')
+                  else:
+                      a={v['amount_krw'] for v in r.get('original_da_rows',[]) if v.get('kind')==k and v.get('approved') and v.get('amount_krw') is not None}
+                      d[k]=next(iter(a)) if len(a)==1 else None
+              d.update(r.get('ev_inputs',{}).get('values') or {})
+              d.update({k:v.get('amount_krw') if v.get('status')=='verified' else None for k,v in r.get('ratio_inputs',{}).items()})
+              return d
+          def report(db):
+              missing=C();singles=C();nm=C();profiles=C()
+              for r in db.values():
+                  m=tuple(sorted(k for k,v in values(r).items() if v is None))
+                  missing.update(m);nm[len(m)]+=1
+                  if len(m)==1:singles.update(m)
+                  if m:profiles[m]+=1
+              return dict(records=len(db),statuses=C(r.get('status') for r in db.values()),missing=missing,single_blockers=singles,missing_count_distribution=nm,profiles=[(list(k),v) for k,v in profiles.most_common(15)],fetch_errors=sum(bool(r.get('original_fetch_error')) for r in db.values()))
+          old,new=load('baseline'),load('current')
+          gained=C();lost=C();changed=C();complete=[];regressed=[];new_items=0
+          for k in sorted(old.keys() & new.keys()):
+              a,b=values(old[k]),values(new[k])
+              for field in a.keys() | b.keys():
+                  x,z=a.get(field),b.get(field)
+                  if x is None and z is not None:gained[field]+=1
+                  elif x is not None and z is None:lost[field]+=1
+                  elif x is not None and z is not None and x!=z:changed[field]+=1
+              if old[k].get('status')!='verified' and new[k].get('status')=='verified':complete.append(k[0])
+              if old[k].get('status')=='verified' and new[k].get('status')!='verified':regressed.append(k[0])
+          print('DEC1_STAGE2_FINAL',json.dumps(dict(before=report(old),after=report(new),gained=gained,lost=lost,changed=changed,new_verified=complete,regressed=regressed,new_records=len(new.keys()-old.keys()),removed_records=len(old.keys()-new.keys())),ensure_ascii=False),flush=True)
           PY
