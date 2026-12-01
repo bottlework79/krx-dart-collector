@@ -1,4 +1,4 @@
-name: DART 2015 verification bottleneck analysis (read only)
+name: DART 2015 single-blocker asset and borrowing audit (read only)
 on:
   push:
     branches:
@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 jobs:
-  bottlenecks:
+  audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,22 +25,21 @@ jobs:
             collectors/financial
             collectors/dart/collect_original_evidence.py
           sparse-checkout-cone-mode: false
-      - name: Read persisted missing-field groups and inspect two original examples
+      - name: Classify 334 single-blocker cases and sample their original filings
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
           import collections,concurrent.futures,gzip,json,os,pickle,re,urllib.parse,urllib.request
+          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair,_complete_direct_bs_debt,_complete_direct_bs_asset_buckets
+          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount,UNIT_MULTIPLIERS
           from analysis.financials.coverage_core import normalized
-          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
-          from collectors.financial.collect_inputs import (legacy_da_unit,legacy_intangible_rollforward,
-                legacy_zero_intangible_vertical,legacy_zero_nature_pair,reconciled_legacy_da_evidence)
           C=collections.Counter
+          A='eligible_short_financial_assets';D='borrowings'
           def emit(m,x):print(m,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
-          with gzip.open('data/financial_inputs/2015.pkl.gz','rb') as f:
-              db={k:r for k,r in pickle.load(f).items() if k[1:]==(2015,'annual')}
-          def values(r):
+          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
+          def missing(r):
               d={}
               for k in ('depreciation','amortization'):
                   if k in r.get('da_inputs',{}):d[k]=r['da_inputs'][k].get('amount_krw')
@@ -49,66 +48,99 @@ jobs:
                       d[k]=next(iter(a)) if len(a)==1 else None
               d.update(r.get('ev_inputs',{}).get('values') or {})
               d.update({k:v.get('amount_krw') if v.get('status')=='verified' else None for k,v in r.get('ratio_inputs',{}).items()})
-              return d
-          all_fields=set().union(*(values(r) for r in db.values()))
-          observed=C();only=C();combos=C();counts=C();ev_ready=0;ev_unresolved=C();ev_only=C();cooccur=C();by_scope=C()
-          for r in db.values():
-              v=values(r); missing=tuple(sorted(k for k in all_fields if v.get(k) is None))
-              if r.get('status')!='verified':
-                  observed[len(missing)]+=1
-                  combos[missing]+=1
-                  if len(missing)==1:only[missing[0]]+=1
-                  if len(missing)==0:counts['status_not_verified_but_no_missing']+=1
-              ev=['borrowings','lease_liabilities','cash','eligible_short_financial_assets','operating_profit']
-              absent=[k for k in ev if v.get(k) is None]
-              aggregate=r.get('combined_da') or {}
-              if not (aggregate.get('approved') and aggregate.get('amount_krw') is not None):
-                  absent+=[k for k in ('depreciation','amortization') if v.get(k) is None]
-              if not absent:ev_ready+=1
-              else:
-                  ev_unresolved.update(absent)
-                  if len(absent)==1:ev_only[absent[0]]+=1
-              if (v.get('depreciation') is None or v.get('amortization') is None):
-                  cooccur.update(k for k in missing if k not in ('depreciation','amortization'))
-                  by_scope[r.get('scope')]+=1
-          emit('BOTTLENECKS',dict(total=len(db),missing_count_distribution=observed,sole_blockers=only,
-              common_combinations=[(k,n) for k,n in combos.most_common(20)],
-              ev_ebitda_annual_inputs_ready=ev_ready,ev_ebitda_missing=ev_unresolved,ev_ebitda_sole_blockers=ev_only,
-              da_missing_cooccurrence=cooccur,da_missing_scope=by_scope,other=counts))
-          def sample(code):
-              r=db[(code,2015,'annual')]
-              filing=dict(ticker=code,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
+              return [k for k,v in d.items() if v is None]
+          def desc(r):
+              return [r.get('ord'),normalized(r.get('account_nm')),r.get('account_id'),r.get('thstrm_amount'),r.get('frmtrm_amount')]
+          def row_name(r):
+              return normalized(r.get('account_nm'))
+          def alone(r,detail,section):
+              g=dict(total=r,rows=[r]+detail)
+              if section=='current_assets':
+                  return _complete_direct_bs_asset_buckets({section:g}) is not None
+              zero=dict(thstrm_amount='0',frmtrm_amount='0')
+              groups={k:dict(total=zero,rows=[]) for k in ('current_liabilities','noncurrent_liabilities')}
+              groups[section]=g
+              return _complete_direct_bs_debt(groups) is not None
+          cases=[];counts=C();unknown=C();hierarchy=C();scope=C();profiles=C()
+          for k,r in sorted(db.items()):
+              if k[1:]!=(2015,'annual'):continue
+              m=missing(r)
+              if m not in ([A],[D]):continue
+              field=m[0];counts[field]+=1;scope[(field,r['scope'])]+=1
+              f=dict(ticker=k[0],year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
+              sec=ordered_bs_sections(f)
+              groups=('current_assets',) if field==A else ('current_liabilities','noncurrent_liabilities')
+              blockers=[]; allrows={}; failures=[]; anchors=[]
+              for s in groups:
+                  g=sec.get(s)
+                  if not g:
+                      failures.append(s+':missing');continue
+                  allrows[s]=dict(total=desc(g['total']),rows=[desc(x) for x in g['rows']])
+                  p=_legacy_bs_top_rows(g,s)
+                  if p is None:
+                      failures.append(s+':hierarchy')
+                      continue
+                  top,child=p
+                  for row in top:
+                      if (_bs_pair(row) or (0,0))[0]==0:continue
+                      detail=child.get(id(row),[])
+                      if not alone(row,detail,s):
+                          label=row_name(row)
+                          blockers.append((s,label,row.get('account_id')))
+                          unknown[(field,s,label,row.get('account_id'))]+=1
+                          anchors.append(dict(section=s,row=desc(row),detail=[desc(x) for x in detail],pair=_bs_pair(row)))
+              if failures:hierarchy[(field,','.join(failures))]+=1
+              profile=tuple(sorted(set(failures+[b[0]+':'+b[1] for b in blockers]))) or ('other',)
+              profiles[(field,profile)]+=1
+              cases.append(dict(code=k[0],scope=r['scope'],field=field,receipt=r['source_receipt'],profile=profile,failures=failures,anchors=anchors,sections=allrows))
+          emit('BLOCKER_CLASSIFICATION',dict(counts=counts,scope=[(k,s,n) for (k,s),n in scope.items()],hierarchy=[(k,s,n) for (k,s),n in hierarchy.most_common()],
+              labels=[(k,s,l,i,n) for (k,s,l,i),n in unknown.most_common(80)],profiles=[(k,p,n) for (k,p),n in profiles.most_common(55)]))
+          selected=[]
+          for field in (A,D):
+              group=[x for x in cases if x['field']==field]
+              # At least two examples of common profiles; include high-frequency
+              # unresolved captions and hierarchy failures, not ticker-specific rules.
+              seen=C()
+              for x in sorted(group,key=lambda x:(-profiles[(field,x['profile'])],x['code'])):
+                  if seen[x['profile']]<2 and len([z for z in selected if z['field']==field])<20:
+                      selected.append(x);seen[x['profile']]+=1
+          for x in selected:emit('BLOCKER_BS',x)
+          def original(x):
               try:
-                  url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-                  with urllib.request.urlopen(url,timeout=60) as res:body=res.read(32*1024*1024+1)
+                  u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
+                  with urllib.request.urlopen(u,timeout=80) as r:body=r.read(32*1024*1024+1)
                   hits=[]
+                  anchors=[tuple(a['pair']) for a in x['anchors'] if a['pair'] and min(a['pair'])>=0]
+                  if not anchors:
+                      for s in x['sections'].values():
+                          for z in s['rows']:
+                              try:
+                                  a,b=(int(str(v).replace(',','')) for v in z[3:5])
+                                  if a>0 and b>=0:anchors.append((a,b))
+                              except (TypeError,ValueError):pass
+                  terms=(r'금융상품|예치금|예금|기타금융자산|기타채권|기타유동자산|금융자산|매출채권' if x['field']==A else r'차입금|차입부채|사채|기타금융부채|기타부채|지급채무|매입채무|자본위험|자본관리')
                   for filename,raw in original_zip_texts(body):
                       p=TableParser();p.feed(raw)
-                      for i,t in enumerate(p.tables):
-                          if t.get('nested') or t.get('document_scope')!=r['scope']:continue
+                      for t in p.tables:
+                          if t.get('nested') or t.get('document_scope')!=x['scope']:continue
                           rows=[[normalized(c['text']) for c in row] for row in t['rows'] if row]
-                          if not rows:continue
-                          if re.fullmatch(r'\(단위[:：](?:원|천원|백만원)\)', ''.join(rows[0])):rows=rows[1:]
-                          if not rows or len(rows)>45:continue
-                          is_horizontal=any(x in ('기초','기초금액','당기초') for x in rows[0]) and any(x in ('상각','상각비') for x in rows[0]) and ('영업권' in [a[0] for a in rows if a])
-                          is_vertical='영업권' in rows[0] and any(a[0]=='무형자산상각비' for a in rows if a) and any(a[0].rstrip(':')=='장부금액' for a in rows if a)
-                          is_nature=rows[0]==['구분','당기','전기'] and len(rows)>1 and rows[1]==['매출원가','판매비와관리비','매출원가','판매비와관리비'] and any(a[0]=='무형자산상각비' for a in rows if a)
-                          if not (is_horizontal or is_vertical or is_nature):continue
-                          unit=legacy_da_unit(p.tables,i,r['scope'])
-                          reported=table_unit_evidence(t)
-                          checkunit=unit or reported.get('unit')
-                          direct=(legacy_intangible_rollforward(rows,filing,checkunit) if is_horizontal else
-                                  legacy_zero_intangible_vertical(rows,filing,checkunit) if is_vertical else legacy_zero_nature_pair(rows,filing,checkunit)) if checkunit else None
-                          merged=[(n,j) for n,row in enumerate(t['rows']) if len(row)>1 and any(c['text'].strip()=='-' or re.fullmatch(r'[-()0-9,]+',c['text'].strip()) for c in row[1:]) for j,c in enumerate(row[1:],1) if c['merged']]
-                          hits.append(dict(file=filename,table=i,type='horizontal' if is_horizontal else 'vertical' if is_vertical else 'nature',
-                              declared_unit=reported,accepted_unit=unit,prior_caption=[[normalized(c['text']) for c in row] for row in p.tables[i-1]['rows']] if i and len(p.tables[i-1]['rows'])<=2 else None,
-                              previous_is_unit_caption=t.get('previous_table_is_unit_caption'),local_context=normalized(t.get('local_unit_context')),
-                              merged_numeric=merged[:12],direct_check=bool(direct),rows=rows[:16]))
-                  selected=reconciled_legacy_da_evidence(body,filing,r.get('combined_da'))
-                  bs=[dict(label=a.get('account_nm'),id=a.get('account_id'),cur=a.get('thstrm_amount'),prior=a.get('frmtrm_amount'))
-                      for a in r['api_rows'] if a.get('sj_div')=='BS' and ('무형' in normalized(a.get('account_nm')) or '영업권' in normalized(a.get('account_nm')))]
-                  emit('DA_RECHECK',dict(code=code,scope=r['scope'],bs=bs,hits=hits[:8],accepted=[(a['kind'],a['amount_krw'],a['validation_reason']) for a in selected],
-                      saved=[(a.get('kind'),a.get('validation_status'),a.get('validation_reason')) for a in r.get('original_da_rows',[]) if a.get('kind') in ('depreciation','amortization')]))
-              except Exception as e:emit('DA_RECHECK_ERROR',dict(code=code,kind=type(e).__name__,message=str(e)[:250]))
-          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:list(ex.map(sample,('004870','007120')))
+                          if not (2<=len(rows)<=60) or max(map(len,rows))>16:continue
+                          unit=table_unit_evidence(t);m=UNIT_MULTIPLIERS.get(unit.get('unit'))
+                          context=normalized(t.get('local_unit_context'))+' '+normalized(t.get('section_label'))
+                          text=' '.join(' '.join(row) for row in rows)
+                          if not re.search(terms,text+' '+context):continue
+                          matched=[]
+                          for j,row in enumerate(rows):
+                              nums=[parse_amount(v) for v in row]
+                              nums=[v for v in nums if v is not None]
+                              if m and any(any(abs(v*m-a)<m for v in nums) and any(abs(v*m-b)<m for v in nums) for a,b in anchors):matched.append(j)
+                          head=bool(re.search(terms,context))
+                          score=12*bool(matched)+5*head+2*bool(m)+2*bool(re.search(r'당기말|전기말|유동|비유동',text))
+                          if not matched and not head:continue
+                          if x['field']==D and re.search(r'차입금|사채',text) and re.search(r'합계|총계|계|차입금\(D\)',text):score+=3
+                          hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=context[-260:],matches=matched,score=score,rows=rows[:36]))
+                  hits.sort(key=lambda h:-h['score'])
+                  emit('BLOCKER_NOTE',dict(code=x['code'],field=x['field'],profile=x['profile'],hits=hits[:4]))
+              except Exception as e:emit('BLOCKER_NOTE_ERROR',dict(code=x['code'],kind=type(e).__name__,message=str(e)[:200]))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:list(ex.map(original,selected))
           PY
