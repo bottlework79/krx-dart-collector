@@ -1,4 +1,4 @@
-name: DART 2015 remaining 84 focused regression (read only)
+name: DART 2015 remaining 80 focused regression (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: a250ae7eb191f48d8108418dccc96f277e51670b
+          ref: e3f4fd0e4946ab029e48f9e3b2003cb5b4377ba7
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -167,7 +167,7 @@ jobs:
           with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
               result=list(pool.map(inspect,selected))
           for x in result:emit('PILOT100_CASE',x)
-          expected=json.loads("{\"101240\":[11500000000],\"105840\":[2944524000],\"002810\":[0],\"004970\":[2560000000],\"011090\":[10500000000],\"014190\":[10000000],\"014710\":[54400000],\"017480\":[0],\"025560\":[0],\"039860\":[3072000],\"042940\":[4575560838],\"049480\":[1823577328],\"051380\":[10265720397],\"051630\":[64000000],\"053290\":[0],\"057030\":[6570000000]}")
+          expected=json.loads("{\"101240\":[11500000000],\"105840\":[2944524000],\"002810\":[0],\"004970\":[2560000000],\"011090\":[10500000000],\"014190\":[10000000],\"014710\":[54400000],\"017480\":[0],\"021320\":[247774742571],\"025560\":[0],\"033790\":[3000000000],\"037440\":[0],\"039860\":[3072000],\"042940\":[4575560838],\"049480\":[1823577328],\"051380\":[10265720397],\"051630\":[64000000],\"053290\":[0],\"057030\":[6570000000],\"093320\":[0]}")
           actual={x['code']:[v['amount'] for v in x.get('verified',[])] for x in result if x.get('verified')}
           regressions={c:[a,actual.get(c)] for c,a in expected.items() if actual.get(c)!=a}
           gains={c:a for c,a in actual.items() if c not in expected}
