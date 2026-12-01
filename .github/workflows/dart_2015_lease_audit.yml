@@ -27,6 +27,17 @@ jobs:
             collectors/dart/collect_original_evidence.py
             validation/financials
           sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: e3997b9784feb467ff569402dbf5d48dd4924b54
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: baseline
+          persist-credentials: false
+          sparse-checkout: |
+            analysis/financials/ev_ebitda_ttm.py
+            collectors/financial/collect_inputs.py
+          sparse-checkout-cone-mode: false
       - name: Compare all annual balance-sheet inputs before and after, without DB writes
         working-directory: private
         run: |
@@ -44,10 +55,13 @@ jobs:
           json.dump(result,open(sys.argv[1],'w'))
           PY
           PYTHONPATH=. python /tmp/ba_replay.py /tmp/ba_after.json
-          git show e3997b9784feb467ff569402dbf5d48dd4924b54:analysis/financials/ev_ebitda_ttm.py > analysis/financials/ev_ebitda_ttm.py
-          git show e3997b9784feb467ff569402dbf5d48dd4924b54:collectors/financial/collect_inputs.py > collectors/financial/collect_inputs.py
+          cp analysis/financials/ev_ebitda_ttm.py /tmp/candidate_ev.py
+          cp collectors/financial/collect_inputs.py /tmp/candidate_collect.py
+          cp ../baseline/analysis/financials/ev_ebitda_ttm.py analysis/financials/ev_ebitda_ttm.py
+          cp ../baseline/collectors/financial/collect_inputs.py collectors/financial/collect_inputs.py
           PYTHONPATH=. python /tmp/ba_replay.py /tmp/ba_before.json
-          git checkout HEAD -- analysis/financials/ev_ebitda_ttm.py collectors/financial/collect_inputs.py
+          cp /tmp/candidate_ev.py analysis/financials/ev_ebitda_ttm.py
+          cp /tmp/candidate_collect.py collectors/financial/collect_inputs.py
           python - <<'PY'
           import json,collections
           old=json.load(open('/tmp/ba_before.json'));new=json.load(open('/tmp/ba_after.json'))
