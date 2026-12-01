@@ -1,4 +1,4 @@
-name: DART 2015 missing amortization balance and source analysis (read only)
+name: DART 2015 final verification comparison (read only)
 on:
   push:
     branches:
@@ -8,103 +8,89 @@ on:
 permissions:
   contents: read
 jobs:
-  inspect-amortization:
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
           ref: 52ca2e70809f4c9367993979bc749fc8eac98443
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: private
+          path: before
           persist-credentials: false
-          sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
-            analysis/financials
+          sparse-checkout: data/financial_inputs/2015.pkl.gz
           sparse-checkout-cone-mode: false
-      - name: Analyze intangible balances and examples without assuming zero
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: e3997b9784feb467ff569402dbf5d48dd4924b54
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: after
+          persist-credentials: false
+          sparse-checkout: data/financial_inputs/2015.pkl.gz
+          sparse-checkout-cone-mode: false
+      - name: Compare persisted annual Stage 2 inputs
         run: |
           python - <<'PY'
-          import gzip,pickle,collections,json,os,re,urllib.parse,urllib.request,concurrent.futures
-          from analysis.financials.coverage_core import normalized
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
-          from analysis.financials.dart_original_extractor import original_zip_texts,TableParser,table_unit_evidence,parse_amount
+          import collections,gzip,json,pickle
           C=collections.Counter
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          def emit(m,x):print(m,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
-          def val(r):
-           if 'amortization' in r.get('da_inputs',{}):return r['da_inputs']['amortization'].get('amount_krw')
-           a={x.get('amount_krw') for x in r.get('original_da_rows',[]) if x.get('kind')=='amortization' and x.get('approved') and x.get('amount_krw') is not None}
-           return next(iter(a)) if len(a)==1 else None
-          classes=C();by_capex=C();labels=C();cases=[]
-          def typ(label,tag):
-           n=normalized(label);i=tag.lower()
-           if '누계' in n or '손상' in n:return None
-           if '영업권이외' in n or 'otherthangoodwill' in i:return 'non_goodwill'
-           if n=='영업권' or i.endswith('_goodwill'):return 'goodwill'
-           if re.search(r'회원권|산업재산권|특허권|상표권|소프트웨어|개발비|기술권|저작권|영업권이외|광업권|사용수익권|기타무형자산|기타의무형자산',n):return 'non_goodwill'
-           if '무형자산' in n or 'intangibleassets' in i:return 'generic'
-           return None
-          for k,r in db.items():
-           if k[1:]!=(2015,'annual') or val(r) is not None:continue
-           f=dict(ticker=k[0],year=k[1],report=k[2],fs_div=r['scope'],rows=r['api_rows'])
-           section=ordered_bs_sections(f).get('noncurrent_assets')
-           rows=section.get('rows',[]) if section else [a for a in r['api_rows'] if a.get('sj_div')=='BS' and str(a.get('account_detail') or '-').strip() in ('','-')]
-           assets=[]
-           for a in rows:
-            n=normalized(a.get('account_nm'));i=str(a.get('account_id') or '')
-            t=typ(n,i)
-            if t:
-             pair=_bs_pair(a,total=True)
-             assets.append(dict(label=n,id=i,type=t,pair=pair))
-             labels[(n,i)]+=1
-           complete=[a for a in assets if a['pair'] is not None]
-           positive=[a for a in complete if any(x>0 for x in a['pair'])]
-           if not assets:kind='no_identified_intangible_bs_line'
-           elif any(a['type']=='non_goodwill' for a in positive):kind='positive_non_goodwill_or_named_asset'
-           elif any(a['type']=='generic' for a in positive):kind='positive_generic_intangible'
-           elif any(a['type']=='goodwill' for a in positive):kind='only_identified_positive_goodwill'
-           elif len(complete)==len(assets) and all(a['pair']==(0,0) for a in complete):kind='explicit_zero_current_and_prior'
-           else:kind='blank_or_unresolved_amount'
-           c=r.get('ratio_inputs',{}).get('capex_intangible',{})
-           cap=c.get('amount_krw') if isinstance(c,dict) and c.get('status')=='verified' else None
-           state='missing' if cap is None else 'zero' if cap==0 else 'nonzero'
-           classes[kind]+=1;by_capex[(kind,state)]+=1
-           cases.append(dict(code=k[0],scope=r['scope'],receipt=r['source_receipt'],kind=kind,capex=cap,assets=assets))
-          emit('AMORT_BS_ANALYSIS',dict(total=len(cases),classes=classes,capex=[(k,s,n) for (k,s),n in by_capex.items()],labels=[(n,i,c) for (n,i),c in labels.most_common(16)],examples={k:[x for x in cases if x['kind']==k][:2] for k in classes}))
-          sel=[x for x in cases if x['code'] in ('002420','002600','002690','002870')]
-          for kind in classes:
-           for x in [z for z in cases if z['kind']==kind][:2]:
-            if x['code'] not in {z['code'] for z in sel}:sel.append(x)
-          sel=sel[:10]
-          def review(x):
-           try:
-            url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
-            with urllib.request.urlopen(url,timeout=70) as response:body=response.read(35*1024*1024)
-            hits=[];seen=set()
-            for filename,raw in original_zip_texts(body):
-             p=TableParser();p.feed(raw)
-             for t in p.tables:
-              if t.get('nested') or t.get('document_scope')!=x['scope']:continue
-              rows=[[normalized(c['text']) for c in r] for r in t['rows']]
-              if len(rows)<2 or len(rows)>30 or max(map(len,rows))>18:continue
-              ctx=normalized(str(t.get('section_label') or '')+' '+str(t.get('local_unit_context') or ''))
-              terms=r'무형자산|영업권|회원권|개발비|산업재산권|소프트웨어|특허권'
-              if not re.search(terms,ctx+' '.join(c for row in rows[:3] for c in row)):continue
-              if not re.search(terms,' '.join(c for row in rows for c in row)):continue
-              score=1
-              if re.search(r'무형자산.*(?:변동|증감|내역)|영업권.*(?:변동|내역)|회원권.*(?:변동|내역)',ctx):score+=7
-              if any(re.search(r'상각|기초|기말|취득|처분|장부금액',rr[0]) for rr in rows if rr):score+=3
-              if any(re.search(terms,c) for rr in rows[:3] for c in rr):score+=3
-              sig=str(rows)
-              if sig in seen:continue
-              seen.add(sig);hits.append((score,dict(file=filename,table=t['table_index'],unit=table_unit_evidence(t),context=ctx[-210:],rows=rows[:19],row_count=len(rows))))
-            return dict(**x,hits=[v for s,v in sorted(hits,key=lambda z:-z[0])[:2]])
-           except Exception as e:return dict(**x,error=type(e).__name__)
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-           for x in ex.map(review,sel):emit('AMORT_BS_SAMPLE',x)
+          def emit(name,value):
+              print(name,json.dumps(value,ensure_ascii=False,separators=(',',':')),flush=True)
+          def read(where):
+              with gzip.open(where+'/data/financial_inputs/2015.pkl.gz','rb') as f:
+                  return {k:r for k,r in pickle.load(f).items() if k[1:]==(2015,'annual')}
+          fields=('depreciation','amortization')
+          def values(r):
+              d={}
+              for k in fields:
+                  if k in r.get('da_inputs',{}):
+                      d[k]=r['da_inputs'][k].get('amount_krw')
+                  else:
+                      a={v['amount_krw'] for v in r.get('original_da_rows',[]) if v.get('kind')==k and v.get('approved') and v.get('amount_krw') is not None}
+                      d[k]=next(iter(a)) if len(a)==1 else None
+              d.update(r.get('ev_inputs',{}).get('values') or {})
+              d.update({k:v.get('amount_krw') if v.get('status')=='verified' else None for k,v in r.get('ratio_inputs',{}).items()})
+              return d
+          def combined(r):
+              c=r.get('combined_da') or {}
+              return c.get('amount_krw') if c.get('approved') is True else None
+          def summary(db):
+              all_fields=set().union(*(values(r) for r in db.values()))
+              missing=C(); da_combo=C(); reasons=C()
+              for r in db.values():
+                  v=values(r)
+                  missing.update(k for k in all_fields if v.get(k) is None)
+                  da_combo[','.join(k for k in fields if v.get(k) is None) or 'complete']+=1
+                  for e in r.get('original_da_rows',[]):
+                      k=e.get('kind')
+                      if k in fields and v.get(k) is None:
+                          reasons[(k,e.get('validation_reason'))]+=1
+              return dict(records=len(db),status=C(r.get('status') for r in db.values()),missing=missing,da_combo=da_combo,
+                       combined=sum(combined(r) is not None for r in db.values()),
+                       combined_with_missing=sum(combined(r) is not None and any(values(r).get(k) is None for k in fields) for r in db.values()),
+                       fetch_error=C(str(r.get('original_fetch_error')) for r in db.values()),
+                       reasons=[(k,s,n) for (k,s),n in reasons.most_common()])
+          b,a=read('before'),read('after')
+          emit('BEFORE',summary(b));emit('AFTER',summary(a))
+          gained=C();lost=C();changed=C();codes=[];success=[];proofs=C();cases={}
+          for k in b.keys()&a.keys():
+              p,q=values(b[k]),values(a[k])
+              if b[k].get('status')!='verified' and a[k].get('status')=='verified':success.append(k[0])
+              for field in p.keys()|q.keys():
+                  v,w=p.get(field),q.get(field)
+                  if v is None and w is not None:
+                      gained[field]+=1
+                      if field in fields:
+                          es=[e for e in a[k].get('original_da_rows',[]) if e.get('kind')==field and e.get('approved')]
+                          proof=es[-1].get('validation_reason','original') if es else a[k].get('da_inputs',{}).get(field,{}).get('source','other')
+                          proofs[(field,proof)]+=1
+                  elif v is not None and w is None:lost[field]+=1
+                  elif v is not None and w is not None and v!=w:
+                      changed[field]+=1
+                      if field in fields and len(codes)<20:codes.append((k[0],field,v,w))
+              if k[0] in ('094280','040300','007980','002460','006120','004870','007120','001800'):
+                  cases[k[0]]=dict(before={f:p.get(f) for f in fields},after={f:q.get(f) for f in fields},combined=combined(a[k]))
+          emit('DELTA',dict(new_records=len(a.keys()-b.keys()),lost_records=len(b.keys()-a.keys()),newly_verified=len(success),
+                            gained=gained,lost=lost,changed=changed,changed_da=sorted(codes),proofs=[(k,s,n) for (k,s),n in proofs.most_common()],cases=cases))
           PY
