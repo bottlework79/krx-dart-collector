@@ -101,6 +101,74 @@ jobs:
         run: python -m pip install numpy==2.4.6 pandas==3.1.1 pyarrow==26.0.1 scikit-learn==1.9.1 scipy==1.17.1 joblib==1.6.0 xgboost==3.2.0 lightgbm==4.7.0 catboost==1.2.10
       - name: Test chronology, seal, result ledger and task resume before learning
         run: python source/analysis/ml/kis_ml_research_engine.py selftest
+      - name: Check whether a pinned investor input audit is requested
+        id: flow_audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          plan = json.loads(Path('source/docs/kis_ml_engine_plan.json').read_text())
+          request = plan.get('flow_audit')
+          needed, ref = False, ''
+          if request:
+              ref = request['source_ref']
+              assert re.fullmatch('[0-9a-f]{40}', ref)
+              assert request['version'] == 'kis-flow-input-audit-v1'
+              assert request['years'] == list(range(2010, 2025))
+              path = Path('storage/engine/flow_input_audit.json')
+              previous = json.loads(path.read_text()) if path.is_file() else {}
+              # A persisted failure is actionable evidence, not a reason to
+              # repeat the same audit; repair and increment generation.
+              needed = not (
+                  previous.get('version') == request['version'] and
+                  previous.get('flow_ref') == ref and
+                  previous.get('price_cache_ref') == plan['cache_ref'] and
+                  previous.get('audit_generation') == request.get('generation', 1) and
+                  previous.get('sealed_2025_read') is False and
+                  isinstance(previous.get('audit_complete'), bool))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'needed={str(needed).lower()}\nref={ref}\n')
+          PY
+      - name: Checkout only pinned 2010-2024 private investor quantities
+        if: steps.flow_audit.outputs.needed == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: ${{ steps.flow_audit.outputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: flow
+          sparse-checkout: |
+            data/kis_investor_history/shards/market_2010.pkl.gz
+            data/kis_investor_history/shards/market_2011.pkl.gz
+            data/kis_investor_history/shards/market_2012.pkl.gz
+            data/kis_investor_history/shards/market_2013.pkl.gz
+            data/kis_investor_history/shards/market_2014.pkl.gz
+            data/kis_investor_history/shards/market_2015.pkl.gz
+            data/kis_investor_history/shards/market_2016.pkl.gz
+            data/kis_investor_history/shards/market_2017.pkl.gz
+            data/kis_investor_history/shards/market_2018.pkl.gz
+            data/kis_investor_history/shards/market_2019.pkl.gz
+            data/kis_investor_history/shards/market_2020.pkl.gz
+            data/kis_investor_history/shards/market_2021.pkl.gz
+            data/kis_investor_history/shards/market_2022.pkl.gz
+            data/kis_investor_history/shards/market_2023.pkl.gz
+            data/kis_investor_history/shards/market_2024.pkl.gz
+          sparse-checkout-cone-mode: false
+      - name: Audit exact investor to frozen daily sample key match
+        if: steps.flow_audit.outputs.needed == 'true'
+        shell: bash
+        env:
+          FLOW_REF: ${{ steps.flow_audit.outputs.ref }}
+        run: |
+          set -euo pipefail
+          python source/analysis/ml/kis_ml_research_engine.py flow-audit \
+            --plan source/docs/kis_ml_engine_plan.json \
+            --storage storage --cache cache --flow flow --flow-ref "$FLOW_REF" \
+            > "$RUNNER_TEMP/flow-input-audit.log" 2>&1 || { echo 'Investor input audit infrastructure error.'; exit 1; }
+          grep -E '^FLOW_INPUT_AUDIT_(SAVED|ALREADY_SAVED|FAILED_PRIVATE_REPORT_SAVED)$' "$RUNNER_TEMP/flow-input-audit.log"
       - name: Run and validate bounded pending experiments
         shell: bash
         run: |
