@@ -25,7 +25,7 @@ jobs:
             collectors/financial
             collectors/dart/collect_original_evidence.py
           sparse-checkout-cone-mode: false
-      - name: Inspect all 76 residual filings with expanded note evidence
+      - name: Select 50 asset and 50 borrowing single-blocker reports and inspect originals
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -113,11 +113,11 @@ jobs:
                           if t.get('nested') or t.get('document_scope')!=x['scope']:continue
                           n_scope+=1
                           rows=[[normalized(v['text']) for v in row] for row in t['rows'] if row]
-                          if not 2<=len(rows)<=140 or max(map(len,rows))>18:continue
+                          if not 2<=len(rows)<=80 or max(map(len,rows))>16:continue
                           unit=table_unit_evidence(t);m=UNIT_MULTIPLIERS.get(unit.get('unit'))
                           ctx=normalized(t.get('local_unit_context'))+' '+normalized(t.get('section_label'))
                           labels=' '.join(v[0] for v in rows if v);alltext=' '.join(' '.join(v) for v in rows)
-                          if not re.search(terms,labels+' '+ctx+' '+alltext):continue
+                          if not re.search(terms,labels+' '+ctx):continue
                           match=[];vals=set();matched_anchors=[]
                           for j,row in enumerate(rows):
                               nums={parse_amount(v) for v in row[1:]};nums.discard(None);vals|=nums
@@ -131,46 +131,13 @@ jobs:
                           if k==A and re.search(r'정기예금|금융기관예치금|단기금융상품|할부금융채권|미수금|대여금',labels):score+=5
                           if k==D and re.search(r'차입금|미지급금|예수금|선수금|리스부채|사채',labels):score+=5
                           if re.search(r'합계|소계|총계',labels):score+=2
-                          if re.search(r'감사보수|비감사용역|회계감사인|요약재무정보|이사회구성',ctx[-200:]):score-=12
-                          if any(re.search(r'^(?:유동자산|비유동자산|자산총계|부채총계|자본총계)
-                          sig=json.dumps(rows,ensure_ascii=False)
-                          if sig in seen:continue
-                          seen.add(sig)
-                          hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=ctx[-350:],matches=sorted(set(match)),matched_anchors=sorted(set(matched_anchors)),score=score,rows=rows[:40],row_count=len(rows)))
-                  hits.sort(key=lambda v:-v['score'])
-                  # Allocate two high-ranked original note tables to every
-                  # unresolved balance anchor, then fill by overall relevance.
-                  chosen=[];ids=set()
-                  for anchor in x['anchors']:
-                      n=0
-                      for h in hits:
-                          if anchor['name'] not in h['matched_anchors']:continue
-                          key=(h['file'],h['table'])
-                          if key not in ids:chosen.append(h);ids.add(key)
-                          n+=1
-                          if n>=2:break
-                  for h in hits:
-                      if len(chosen)>=7:break
-                      key=(h['file'],h['table'])
-                      if key not in ids:chosen.append(h);ids.add(key)
-                  out.update(status='reviewed',scope_tables=n_scope,hit_count=len(hits),hits=chosen[:9])
-              except Exception as e:
-                  out.update(status='error',error=type(e).__name__,message=str(e)[:140])
-              return out
-          with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
-              result=list(pool.map(inspect,selected))
-          for x in result:emit('PILOT100_CASE',x)
-          emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
-          PY
-,v[0]) for v in rows if v) and len(rows)>22:score-=8
-                          if any(re.search(r'당기|2015|제\d+\(당\)기', ' '.join(rr)) and re.search(r'전기|2014|제\d+\(전\)기',' '.join(rr)) for rr in rows[:5]):score+=6
                           if score<12:continue
                           sig=json.dumps(rows,ensure_ascii=False)
                           if sig in seen:continue
                           seen.add(sig)
                           hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=ctx[-350:],matches=sorted(set(match)),matched_anchors=sorted(set(matched_anchors)),score=score,rows=rows[:40],row_count=len(rows)))
                   hits.sort(key=lambda v:-v['score'])
-                  out.update(status='reviewed',scope_tables=n_scope,hits=hits[:3])
+                  out.update(status='reviewed',scope_tables=n_scope,hit_count=len(hits),hits=hits[:8])
               except Exception as e:
                   out.update(status='error',error=type(e).__name__,message=str(e)[:140])
               return out
