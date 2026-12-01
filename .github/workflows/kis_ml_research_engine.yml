@@ -220,3 +220,5 @@ jobs:
 # Complete plan, terminal legacy blocker, or infrastructure failure stops chaining.
 
 # 2026-11-28: verify retained engine after archiving obsolete independent ML workflows.
+
+# 2026-12-01: audit generation 2 uses the same checkpoint/ root as the fold loader.
