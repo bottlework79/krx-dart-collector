@@ -1,4 +1,4 @@
-name: DART 2015 targeted 25-stock unresolved balance audit (read only)
+name: DART 2015 targeted 100-stock unresolved balance audit (read only)
 on:
   push:
     branches:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +25,7 @@ jobs:
             collectors/financial
             collectors/dart/collect_original_evidence.py
           sparse-checkout-cone-mode: false
-      - name: Select 13 asset and 12 borrowing single-blocker reports and inspect originals
+      - name: Select 50 asset and 50 borrowing single-blocker reports and inspect originals
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -92,7 +92,7 @@ jobs:
               if c not in prior and r.get('source_receipt'):
                   cases.append(dict(code=c,field=field,scope=r['scope'],receipt=r['source_receipt'],profile=profile,anchors=anchors,sections=sections))
           selected=[]
-          for field,n in ((A,13),(D,12)):
+          for field,n in ((A,50),(D,50)):
               group=[x for x in cases if x['field']==field]
               # Diverse real statement structures, with repeat cases in the
               # common patterns; no issuer-specific rules or random cherry picking.
@@ -103,8 +103,8 @@ jobs:
                       if x in selected or used[x['profile']]>=limit:continue
                       selected.append(x);used[x['profile']]+=1;scopes[x['scope']]+=1
                   if len([v for v in selected if v['field']==field])>=n:break
-          assert len(selected)==25
-          emit('PILOT25_SELECTION',dict(single_blockers=counts,selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
+          assert len(selected)==100
+          emit('PILOT100_SELECTION',dict(single_blockers=counts,selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
           def inspect(x):
               c,k=x['code'],x['field'];r=db[(c,2015,'annual')];f=filing(c,r)
               out={q:x[q] for q in ('code','field','scope','receipt','profile','anchors','sections')}
@@ -147,12 +147,12 @@ jobs:
                           seen.add(sig)
                           hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=ctx[-350:],matches=sorted(set(match)),matched_anchors=sorted(set(matched_anchors)),score=score,rows=rows[:40],row_count=len(rows)))
                   hits.sort(key=lambda v:-v['score'])
-                  out.update(status='reviewed',scope_tables=n_scope,hits=hits[:5])
+                  out.update(status='reviewed',scope_tables=n_scope,hits=hits[:3])
               except Exception as e:
                   out.update(status='error',error=type(e).__name__,message=str(e)[:140])
               return out
-          with concurrent.futures.ProcessPoolExecutor(max_workers=6,mp_context=multiprocessing.get_context('fork')) as pool:
+          with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
               result=list(pool.map(inspect,selected))
-          for x in result:emit('PILOT25_CASE',x)
-          emit('PILOT25_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
+          for x in result:emit('PILOT100_CASE',x)
+          emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
           PY
