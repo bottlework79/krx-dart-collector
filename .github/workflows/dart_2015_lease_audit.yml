@@ -1,4 +1,4 @@
-name: DART 2015 full-year retry final comparison (read only)
+name: DART 2015 targeted 25-stock unresolved balance audit (read only)
 on:
   push:
     branches:
@@ -10,64 +10,149 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
           ref: 5cfd9f933990b6b94368cf98faf5d6deb7f177c5
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: current
+          path: private
           persist-credentials: false
           sparse-checkout: |
             data/financial_inputs/2015.pkl.gz
+            analysis/financials
+            collectors/financial
+            collectors/dart/collect_original_evidence.py
           sparse-checkout-cone-mode: false
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: e3997b9784feb467ff569402dbf5d48dd4924b54
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: baseline
-          persist-credentials: false
-          sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
-          sparse-checkout-cone-mode: false
-      - name: Compare persisted Stage 2 input values and statuses
+      - name: Select 13 asset and 12 borrowing single-blocker reports and inspect originals
+        working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import collections,gzip,json,pickle
+          import collections,concurrent.futures,contextlib,gzip,io,json,multiprocessing,os,pickle,re,urllib.parse,urllib.request
+          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair,_complete_direct_bs_debt,_complete_direct_bs_asset_buckets,audited_ev_inputs_from_database
+          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount,UNIT_MULTIPLIERS
+          from analysis.financials.coverage_core import normalized
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
           C=collections.Counter
-          def load(path):
-              return {k:v for k,v in pickle.load(gzip.open(path+'/data/financial_inputs/2015.pkl.gz','rb')).items() if k[1:]==(2015,'annual')}
+          A='eligible_short_financial_assets';D='borrowings'
+          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
+          def emit(mark,x):print(mark,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
           def values(r):
               d={}
               for k in ('depreciation','amortization'):
-                  if k in r.get('da_inputs',{}):
-                      d[k]=r['da_inputs'][k].get('amount_krw')
+                  if k in r.get('da_inputs',{}):d[k]=r['da_inputs'][k].get('amount_krw')
                   else:
                       a={v['amount_krw'] for v in r.get('original_da_rows',[]) if v.get('kind')==k and v.get('approved') and v.get('amount_krw') is not None}
                       d[k]=next(iter(a)) if len(a)==1 else None
               d.update(r.get('ev_inputs',{}).get('values') or {})
               d.update({k:v.get('amount_krw') if v.get('status')=='verified' else None for k,v in r.get('ratio_inputs',{}).items()})
               return d
-          def report(db):
-              missing=C();singles=C();nm=C();profiles=C()
-              for r in db.values():
-                  m=tuple(sorted(k for k,v in values(r).items() if v is None))
-                  missing.update(m);nm[len(m)]+=1
-                  if len(m)==1:singles.update(m)
-                  if m:profiles[m]+=1
-              return dict(records=len(db),statuses=C(r.get('status') for r in db.values()),missing=missing,single_blockers=singles,missing_count_distribution=nm,profiles=[(list(k),v) for k,v in profiles.most_common(15)],fetch_errors=sum(bool(r.get('original_fetch_error')) for r in db.values()))
-          old,new=load('baseline'),load('current')
-          gained=C();lost=C();changed=C();complete=[];regressed=[];new_items=0
-          for k in sorted(old.keys() & new.keys()):
-              a,b=values(old[k]),values(new[k])
-              for field in a.keys() | b.keys():
-                  x,z=a.get(field),b.get(field)
-                  if x is None and z is not None:gained[field]+=1
-                  elif x is not None and z is None:lost[field]+=1
-                  elif x is not None and z is not None and x!=z:changed[field]+=1
-              if old[k].get('status')!='verified' and new[k].get('status')=='verified':complete.append(k[0])
-              if old[k].get('status')=='verified' and new[k].get('status')!='verified':regressed.append(k[0])
-          print('DEC1_STAGE2_FINAL',json.dumps(dict(before=report(old),after=report(new),gained=gained,lost=lost,changed=changed,new_verified=complete,regressed=regressed,new_records=len(new.keys()-old.keys()),removed_records=len(old.keys()-new.keys())),ensure_ascii=False),flush=True)
+          def desc(r):return [r.get('ord'),normalized(r.get('account_nm')),r.get('account_id'),r.get('thstrm_amount'),r.get('frmtrm_amount')]
+          prior=set('003070 004080 005610 009450 011780 014440 002320 005290 002720 004150 004560 023150 051600 060370 005440 016090 036800 052400 070300 104040 009680 016880 011560 025000 032960 035420 056080 065950 003080 030520 033540 045100 052220 127710 002460 003200 004540 004990 005800 013720'.split())
+          def filing(c,r):return dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
+          def row_ok(r,detail,section):
+              g=dict(total=r,rows=[r]+detail)
+              if section=='current_assets':return _complete_direct_bs_asset_buckets({section:g}) is not None
+              zero=dict(thstrm_amount='0',frmtrm_amount='0')
+              gg={k:dict(total=zero,rows=[]) for k in ('current_liabilities','noncurrent_liabilities')}
+              gg[section]=g
+              return _complete_direct_bs_debt(gg) is not None
+          cases=[];counts=C();pcounts=C()
+          for key,r in sorted(db.items()):
+              if key[1:]!=(2015,'annual'):continue
+              m=[k for k,v in values(r).items() if v is None]
+              if m not in ([A],[D]):continue
+              c=key[0];field=m[0];counts[field]+=1
+              sec=ordered_bs_sections(filing(c,r));groups=('current_assets',) if field==A else ('current_liabilities','noncurrent_liabilities')
+              profile=[];anchors=[];sections={}
+              for name in groups:
+                  g=sec.get(name)
+                  if not g:profile.append(name+':missing');continue
+                  sections[name]=dict(total=desc(g['total']),rows=[desc(x) for x in g['rows']])
+                  hier=_legacy_bs_top_rows(g,name)
+                  if hier is None:
+                      profile.append(name+':hierarchy')
+                      for row in g['rows']:
+                          p=_bs_pair(row)
+                          if p and min(p)>=0 and p[0]>0 and re.search(r'금융|차입|사채|기타부채|기타유동부채|기타비유동부채',normalized(row.get('account_nm'))):anchors.append(dict(section=name,name=normalized(row.get('account_nm')),pair=p,account_id=row.get('account_id')))
+                      continue
+                  top,child=hier
+                  for row in top:
+                      p=_bs_pair(row)
+                      if not p or p[0]==0:continue
+                      detail=child.get(id(row),[])
+                      if not row_ok(row,detail,name):
+                          label=normalized(row.get('account_nm'));profile.append(name+':'+label)
+                          anchors.append(dict(section=name,name=label,pair=p,account_id=row.get('account_id'),detail=[desc(x) for x in detail]))
+              profile=tuple(sorted(set(profile))) or ('other',)
+              pcounts[(field,profile)]+=1
+              if c not in prior and r.get('source_receipt'):
+                  cases.append(dict(code=c,field=field,scope=r['scope'],receipt=r['source_receipt'],profile=profile,anchors=anchors,sections=sections))
+          selected=[]
+          for field,n in ((A,13),(D,12)):
+              group=[x for x in cases if x['field']==field]
+              # Diverse real statement structures, with repeat cases in the
+              # common patterns; no issuer-specific rules or random cherry picking.
+              used=C();scopes=C()
+              for limit in (1,2,3,25):
+                  for x in sorted(group,key=lambda v:(-pcounts[(field,v['profile'])],v['code'])):
+                      if len([v for v in selected if v['field']==field])>=n:break
+                      if x in selected or used[x['profile']]>=limit:continue
+                      selected.append(x);used[x['profile']]+=1;scopes[x['scope']]+=1
+                  if len([v for v in selected if v['field']==field])>=n:break
+          assert len(selected)==25
+          emit('PILOT25_SELECTION',dict(single_blockers=counts,selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
+          def inspect(x):
+              c,k=x['code'],x['field'];r=db[(c,2015,'annual')];f=filing(c,r)
+              out={q:x[q] for q in ('code','field','scope','receipt','profile','anchors','sections')}
+              try:
+                  u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
+                  with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
+                  with contextlib.redirect_stdout(io.StringIO()):
+                      facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
+                  facts=[v for v in facts if v.get('kind')==k and v.get('status')=='verified']
+                  out['verified']=[dict(amount=v.get('amount_krw'),strategy=v.get('source_strategy')) for v in facts]
+                  hits=[];seen=set();n_scope=0
+                  terms=(r'정기예금|정기적금|금융기관예치금|단기금융상품|기타금융자산|단기금융자산|유동금융자산|기타유동자산|금융상품|금융자산|예치금' if k==A else r'차입금|차입부채|사채|기타금융부채|기타부채|지급채무|금융부채|매입채무')
+                  for filename,raw in original_zip_texts(body):
+                      p=TableParser();p.feed(raw)
+                      for t in p.tables:
+                          if t.get('nested') or t.get('document_scope')!=x['scope']:continue
+                          n_scope+=1
+                          rows=[[normalized(v['text']) for v in row] for row in t['rows'] if row]
+                          if not 2<=len(rows)<=80 or max(map(len,rows))>16:continue
+                          unit=table_unit_evidence(t);m=UNIT_MULTIPLIERS.get(unit.get('unit'))
+                          ctx=normalized(t.get('local_unit_context'))+' '+normalized(t.get('section_label'))
+                          labels=' '.join(v[0] for v in rows if v);alltext=' '.join(' '.join(v) for v in rows)
+                          if not re.search(terms,labels+' '+ctx):continue
+                          match=[];vals=set();matched_anchors=[]
+                          for j,row in enumerate(rows):
+                              nums={parse_amount(v) for v in row[1:]};nums.discard(None);vals|=nums
+                              if not m:continue
+                              for a in x['anchors']:
+                                  p0,p1=a['pair']
+                                  if p0 and any(abs(v*m-p0)<m for v in nums) and any(abs(v*m-p1)<m for v in nums):
+                                      match.append(j);matched_anchors.append(a['name'])
+                          pair_match=bool(m and any(p0 and any(abs(v*m-p0)<m for v in vals) and any(abs(v*m-p1)<m for v in vals) for p0,p1 in [z['pair'] for z in x['anchors']]))
+                          score=16*bool(match)+6*pair_match+5*bool(re.search(terms,ctx))+2*bool(m)+2*bool(re.search(r'당기|전기|2015|2014|유동|비유동',alltext))
+                          if k==A and re.search(r'정기예금|금융기관예치금|단기금융상품|할부금융채권|미수금|대여금',labels):score+=5
+                          if k==D and re.search(r'차입금|미지급금|예수금|선수금|리스부채|사채',labels):score+=5
+                          if re.search(r'합계|소계|총계',labels):score+=2
+                          if score<12:continue
+                          sig=json.dumps(rows,ensure_ascii=False)
+                          if sig in seen:continue
+                          seen.add(sig)
+                          hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=ctx[-350:],matches=sorted(set(match)),matched_anchors=sorted(set(matched_anchors)),score=score,rows=rows[:40],row_count=len(rows)))
+                  hits.sort(key=lambda v:-v['score'])
+                  out.update(status='reviewed',scope_tables=n_scope,hits=hits[:5])
+              except Exception as e:
+                  out.update(status='error',error=type(e).__name__,message=str(e)[:140])
+              return out
+          with concurrent.futures.ProcessPoolExecutor(max_workers=6,mp_context=multiprocessing.get_context('fork')) as pool:
+              result=list(pool.map(inspect,selected))
+          for x in result:emit('PILOT25_CASE',x)
+          emit('PILOT25_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
           PY
