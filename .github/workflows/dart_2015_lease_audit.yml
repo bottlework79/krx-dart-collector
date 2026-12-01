@@ -1,4 +1,4 @@
-name: DART 2015 final verification comparison (read only)
+name: DART 2015 verification bottleneck analysis (read only)
 on:
   push:
     branches:
@@ -8,89 +8,107 @@ on:
 permissions:
   contents: read
 jobs:
-  compare:
+  bottlenecks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 52ca2e70809f4c9367993979bc749fc8eac98443
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: before
-          persist-credentials: false
-          sparse-checkout: data/financial_inputs/2015.pkl.gz
-          sparse-checkout-cone-mode: false
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
           ref: e3997b9784feb467ff569402dbf5d48dd4924b54
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: after
+          path: private
           persist-credentials: false
-          sparse-checkout: data/financial_inputs/2015.pkl.gz
+          sparse-checkout: |
+            data/financial_inputs/2015.pkl.gz
+            analysis/financials
+            collectors/financial
+            collectors/dart/collect_original_evidence.py
           sparse-checkout-cone-mode: false
-      - name: Compare persisted annual Stage 2 inputs
+      - name: Read persisted missing-field groups and inspect two original examples
+        working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import collections,gzip,json,pickle
+          import collections,concurrent.futures,gzip,json,os,pickle,re,urllib.parse,urllib.request
+          from analysis.financials.coverage_core import normalized
+          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
+          from collectors.financial.collect_inputs import (legacy_da_unit,legacy_intangible_rollforward,
+                legacy_zero_intangible_vertical,legacy_zero_nature_pair,reconciled_legacy_da_evidence)
           C=collections.Counter
-          def emit(name,value):
-              print(name,json.dumps(value,ensure_ascii=False,separators=(',',':')),flush=True)
-          def read(where):
-              with gzip.open(where+'/data/financial_inputs/2015.pkl.gz','rb') as f:
-                  return {k:r for k,r in pickle.load(f).items() if k[1:]==(2015,'annual')}
-          fields=('depreciation','amortization')
+          def emit(m,x):print(m,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
+          with gzip.open('data/financial_inputs/2015.pkl.gz','rb') as f:
+              db={k:r for k,r in pickle.load(f).items() if k[1:]==(2015,'annual')}
           def values(r):
               d={}
-              for k in fields:
-                  if k in r.get('da_inputs',{}):
-                      d[k]=r['da_inputs'][k].get('amount_krw')
+              for k in ('depreciation','amortization'):
+                  if k in r.get('da_inputs',{}):d[k]=r['da_inputs'][k].get('amount_krw')
                   else:
                       a={v['amount_krw'] for v in r.get('original_da_rows',[]) if v.get('kind')==k and v.get('approved') and v.get('amount_krw') is not None}
                       d[k]=next(iter(a)) if len(a)==1 else None
               d.update(r.get('ev_inputs',{}).get('values') or {})
               d.update({k:v.get('amount_krw') if v.get('status')=='verified' else None for k,v in r.get('ratio_inputs',{}).items()})
               return d
-          def combined(r):
-              c=r.get('combined_da') or {}
-              return c.get('amount_krw') if c.get('approved') is True else None
-          def summary(db):
-              all_fields=set().union(*(values(r) for r in db.values()))
-              missing=C(); da_combo=C(); reasons=C()
-              for r in db.values():
-                  v=values(r)
-                  missing.update(k for k in all_fields if v.get(k) is None)
-                  da_combo[','.join(k for k in fields if v.get(k) is None) or 'complete']+=1
-                  for e in r.get('original_da_rows',[]):
-                      k=e.get('kind')
-                      if k in fields and v.get(k) is None:
-                          reasons[(k,e.get('validation_reason'))]+=1
-              return dict(records=len(db),status=C(r.get('status') for r in db.values()),missing=missing,da_combo=da_combo,
-                       combined=sum(combined(r) is not None for r in db.values()),
-                       combined_with_missing=sum(combined(r) is not None and any(values(r).get(k) is None for k in fields) for r in db.values()),
-                       fetch_error=C(str(r.get('original_fetch_error')) for r in db.values()),
-                       reasons=[(k,s,n) for (k,s),n in reasons.most_common()])
-          b,a=read('before'),read('after')
-          emit('BEFORE',summary(b));emit('AFTER',summary(a))
-          gained=C();lost=C();changed=C();codes=[];success=[];proofs=C();cases={}
-          for k in b.keys()&a.keys():
-              p,q=values(b[k]),values(a[k])
-              if b[k].get('status')!='verified' and a[k].get('status')=='verified':success.append(k[0])
-              for field in p.keys()|q.keys():
-                  v,w=p.get(field),q.get(field)
-                  if v is None and w is not None:
-                      gained[field]+=1
-                      if field in fields:
-                          es=[e for e in a[k].get('original_da_rows',[]) if e.get('kind')==field and e.get('approved')]
-                          proof=es[-1].get('validation_reason','original') if es else a[k].get('da_inputs',{}).get(field,{}).get('source','other')
-                          proofs[(field,proof)]+=1
-                  elif v is not None and w is None:lost[field]+=1
-                  elif v is not None and w is not None and v!=w:
-                      changed[field]+=1
-                      if field in fields and len(codes)<20:codes.append((k[0],field,v,w))
-              if k[0] in ('094280','040300','007980','002460','006120','004870','007120','001800'):
-                  cases[k[0]]=dict(before={f:p.get(f) for f in fields},after={f:q.get(f) for f in fields},combined=combined(a[k]))
-          emit('DELTA',dict(new_records=len(a.keys()-b.keys()),lost_records=len(b.keys()-a.keys()),newly_verified=len(success),
-                            gained=gained,lost=lost,changed=changed,changed_da=sorted(codes),proofs=[(k,s,n) for (k,s),n in proofs.most_common()],cases=cases))
+          all_fields=set().union(*(values(r) for r in db.values()))
+          observed=C();only=C();combos=C();counts=C();ev_ready=0;ev_unresolved=C();ev_only=C();cooccur=C();by_scope=C()
+          for r in db.values():
+              v=values(r); missing=tuple(sorted(k for k in all_fields if v.get(k) is None))
+              if r.get('status')!='verified':
+                  observed[len(missing)]+=1
+                  combos[missing]+=1
+                  if len(missing)==1:only[missing[0]]+=1
+                  if len(missing)==0:counts['status_not_verified_but_no_missing']+=1
+              ev=['borrowings','lease_liabilities','cash','eligible_short_financial_assets','operating_profit']
+              absent=[k for k in ev if v.get(k) is None]
+              aggregate=r.get('combined_da') or {}
+              if not (aggregate.get('approved') and aggregate.get('amount_krw') is not None):
+                  absent+=[k for k in ('depreciation','amortization') if v.get(k) is None]
+              if not absent:ev_ready+=1
+              else:
+                  ev_unresolved.update(absent)
+                  if len(absent)==1:ev_only[absent[0]]+=1
+              if (v.get('depreciation') is None or v.get('amortization') is None):
+                  cooccur.update(k for k in missing if k not in ('depreciation','amortization'))
+                  by_scope[r.get('scope')]+=1
+          emit('BOTTLENECKS',dict(total=len(db),missing_count_distribution=observed,sole_blockers=only,
+              common_combinations=[(k,n) for k,n in combos.most_common(20)],
+              ev_ebitda_annual_inputs_ready=ev_ready,ev_ebitda_missing=ev_unresolved,ev_ebitda_sole_blockers=ev_only,
+              da_missing_cooccurrence=cooccur,da_missing_scope=by_scope,other=counts))
+          def sample(code):
+              r=db[(code,2015,'annual')]
+              filing=dict(ticker=code,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
+              try:
+                  url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
+                  with urllib.request.urlopen(url,timeout=60) as res:body=res.read(32*1024*1024+1)
+                  hits=[]
+                  for filename,raw in original_zip_texts(body):
+                      p=TableParser();p.feed(raw)
+                      for i,t in enumerate(p.tables):
+                          if t.get('nested') or t.get('document_scope')!=r['scope']:continue
+                          rows=[[normalized(c['text']) for c in row] for row in t['rows'] if row]
+                          if not rows:continue
+                          if re.fullmatch(r'\(단위[:：](?:원|천원|백만원)\)', ''.join(rows[0])):rows=rows[1:]
+                          if not rows or len(rows)>45:continue
+                          is_horizontal=any(x in ('기초','기초금액','당기초') for x in rows[0]) and any(x in ('상각','상각비') for x in rows[0]) and ('영업권' in [a[0] for a in rows if a])
+                          is_vertical='영업권' in rows[0] and any(a[0]=='무형자산상각비' for a in rows if a) and any(a[0].rstrip(':')=='장부금액' for a in rows if a)
+                          is_nature=rows[0]==['구분','당기','전기'] and len(rows)>1 and rows[1]==['매출원가','판매비와관리비','매출원가','판매비와관리비'] and any(a[0]=='무형자산상각비' for a in rows if a)
+                          if not (is_horizontal or is_vertical or is_nature):continue
+                          unit=legacy_da_unit(p.tables,i,r['scope'])
+                          reported=table_unit_evidence(t)
+                          checkunit=unit or reported.get('unit')
+                          direct=(legacy_intangible_rollforward(rows,filing,checkunit) if is_horizontal else
+                                  legacy_zero_intangible_vertical(rows,filing,checkunit) if is_vertical else legacy_zero_nature_pair(rows,filing,checkunit)) if checkunit else None
+                          merged=[(n,j) for n,row in enumerate(t['rows']) if len(row)>1 and any(c['text'].strip()=='-' or re.fullmatch(r'[-()0-9,]+',c['text'].strip()) for c in row[1:]) for j,c in enumerate(row[1:],1) if c['merged']]
+                          hits.append(dict(file=filename,table=i,type='horizontal' if is_horizontal else 'vertical' if is_vertical else 'nature',
+                              declared_unit=reported,accepted_unit=unit,prior_caption=[[normalized(c['text']) for c in row] for row in p.tables[i-1]['rows']] if i and len(p.tables[i-1]['rows'])<=2 else None,
+                              previous_is_unit_caption=t.get('previous_table_is_unit_caption'),local_context=normalized(t.get('local_unit_context')),
+                              merged_numeric=merged[:12],direct_check=bool(direct),rows=rows[:16]))
+                  selected=reconciled_legacy_da_evidence(body,filing,r.get('combined_da'))
+                  bs=[dict(label=a.get('account_nm'),id=a.get('account_id'),cur=a.get('thstrm_amount'),prior=a.get('frmtrm_amount'))
+                      for a in r['api_rows'] if a.get('sj_div')=='BS' and ('무형' in normalized(a.get('account_nm')) or '영업권' in normalized(a.get('account_nm')))]
+                  emit('DA_RECHECK',dict(code=code,scope=r['scope'],bs=bs,hits=hits[:8],accepted=[(a['kind'],a['amount_krw'],a['validation_reason']) for a in selected],
+                      saved=[(a.get('kind'),a.get('validation_status'),a.get('validation_reason')) for a in r.get('original_da_rows',[]) if a.get('kind') in ('depreciation','amortization')]))
+              except Exception as e:emit('DA_RECHECK_ERROR',dict(code=code,kind=type(e).__name__,message=str(e)[:250]))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:list(ex.map(sample,('004870','007120')))
           PY
