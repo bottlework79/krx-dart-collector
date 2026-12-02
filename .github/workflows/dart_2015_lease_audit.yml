@@ -98,8 +98,8 @@ jobs:
           def inspect(x):
               c,k=x['code'],x['field'];r=db[(c,2015,'annual')];f=filing(c,r)
               out={q:x[q] for q in ('code','field','scope','receipt','profile','anchors','sections')}
-                  out['full_sections']={name:dict(total=desc(g['total']),rows=[desc(v) for v in g['rows']]) for name,g in ordered_bs_sections(f).items() if g and g.get('total')}
-                  out['equity_total']=[desc(v) for v in f['rows'] if v.get('sj_div')=='BS' and normalized(v.get('account_nm')) in {'자본총계','부채총계'}]
+              out['full_sections']={name:dict(total=desc(g['total']),rows=[desc(v) for v in g['rows']]) for name,g in ordered_bs_sections(f).items() if g and g.get('total')}
+              out['equity_total']=[desc(v) for v in f['rows'] if v.get('sj_div')=='BS' and normalized(v.get('account_nm')) in {'자본총계','부채총계'}]
               try:
                   u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
                   with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
