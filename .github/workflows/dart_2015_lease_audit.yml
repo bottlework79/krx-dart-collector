@@ -1,4 +1,4 @@
-name: DART 2015 cross-note 100 sample regression v11 (read only)
+name: DART 2015 remaining 42 deep original scope diagnosis (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: b501beea729af69f462b32ad44c637fc0e0151db
+          ref: dbada578382ab8db6bacf54608552f61b61f5145
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -23,55 +23,9 @@ jobs:
             data/financial_inputs/2015.pkl.gz
             analysis/financials
             collectors/financial
-            collectors/dart
-            validation/financials/test_smoke.py
+            collectors/dart/collect_original_evidence.py
           sparse-checkout-cone-mode: false
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: e7ae46d85fd85cd1b585af071b27f72b572a848a
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: baseline
-          persist-credentials: false
-          sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
-            analysis/financials
-            collectors/financial
-            collectors/dart
-          sparse-checkout-cone-mode: false
-      - name: Compare full 2015 API-only balance extraction and regression tests
-        run: |
-          for repo in baseline private; do
-            (cd "$repo" && python - <<'PY'
-          import gzip,pickle,json
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          out={}
-          for k,r in sorted(d.items()):
-              if k[1:]!=(2015,'annual'):continue
-              f=dict(ticker=k[0],year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-              out[k[0]]=audited_ev_inputs_from_database({k:f},k[0],0,balance_sheet_only=True).get('inputs',{})
-          with open('../'+('api_baseline.json' if __import__('os').path.basename(__import__('os').getcwd())=='baseline' else 'api_candidate.json'),'w') as fp:json.dump(out,fp)
-          PY
-            )
-          done
-          python - <<'PY'
-          import json,collections
-          a=json.load(open('api_baseline.json'));b=json.load(open('api_candidate.json'))
-          changes=[];gains=[]
-          for c,vs in a.items():
-              for k,v in vs.items():
-                  w=b[c].get(k)
-                  if v is not None and w!=v:changes.append([c,k,v,w])
-                  elif v is None and w is not None:gains.append([c,k,w])
-          print('PILOT100_FULL_API',json.dumps(dict(total=len(a),changes=changes,gains=gains),ensure_ascii=False))
-          assert not changes,changes
-          print('SEOYEON_API_BASELINE',json.dumps(dict(before=a.get('007860'),after=b.get('007860')),ensure_ascii=False))
-          PY
-          cd private
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > /tmp/stage2_candidate_tests.log 2>&1 || (tail -n 80 /tmp/stage2_candidate_tests.log; exit 1)
-          tail -n 5 /tmp/stage2_candidate_tests.log
-      - name: Check DART availability before fixed 100 original requests
+      - name: Check DART availability before remaining 42 original requests
         id: availability
         working-directory: private
         env:
@@ -91,7 +45,7 @@ jobs:
           except Exception as e:print('DART_PROBE error='+type(e).__name__)
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('available='+str(available).lower()+'\n')
           PY
-      - name: Select 50 asset and 50 borrowing single-blocker reports and inspect originals
+      - name: Inspect fixed 42 remaining original reports
         if: steps.availability.outputs.available == 'true'
         working-directory: private
         env:
@@ -158,59 +112,78 @@ jobs:
               pcounts[(field,profile)]+=1
               if c not in prior and r.get('source_receipt'):
                   cases.append(dict(code=c,field=field,scope=r['scope'],receipt=r['source_receipt'],profile=profile,anchors=anchors,sections=sections))
-          fixed_codes=set(["003960","004970","014790","014710","089030","005070","112610","054450","091440","105840","003090","009070","015230","080580","002820","004770","006840","009460","037440","053700","100220","001440","002700","004450","006400","007980","008870","013520","014190","018880","024120","025560","030720","034310","037400","038680","039860","046970","048530","048870","049080","049480","054300","057030","058470","065690","071670","074610","079000","089790","021320","033790","101140","017480","042940","092730","101240","047920","049720","049830","058860","085670","093320","001520","002680","002810","003280","004060","004370","006200","006280","008370","008600","011040","011090","011930","012170","012450","014470","019210","020180","023800","025440","025880","029460","029480","032350","032540","034220","035000","035510","036540","036570","036930","037270","046210","049550","051380","051630","053290"])
+          fixed_codes=set(["001440","001520","002820","003280","003960","004370","004450","006200","006280","007980","008600","009070","012450","013520","014470","015230","018880","019210","020180","025880","029480","030720","032540","034310","036540","036570","037270","038680","046210","047920","048530","048870","049830","053700","065690","071670","080580","089030","089790","100220","101140","112610"])
           selected=[x for x in cases if x['code'] in fixed_codes]
-          assert len(selected)==100 and {x['code'] for x in selected}==fixed_codes
+          assert len(selected)==42 and {x['code'] for x in selected}==fixed_codes
           emit('PILOT100_SELECTION',dict(single_blockers=counts,selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
+          class DiagnosticParser(TableParser):
+              def __init__(self):
+                  super().__init__();self.paragraph_hits=[]
+              def handle_endtag(self,tag):
+                  if tag.lower() in ('p','title','subtitle') and self._paragraph is not None:
+                      s=normalized(' '.join(self._paragraph))
+                      if 20<=len(s)<=1400 and re.search(r'수탁금|회생채무|차입원료|예치보조금|연불미지급금|정기예금|정기적금|유동성장기금융상품|만기보유금융자산|당기손익인식금융부채|금융리스부채|매각예정부채|미지급법인세|환매조건부|RP등|차입금에포함|차입금에포함되지|보증금으로|장기종업원급여',s):
+                          self.paragraph_hits.append((self.document_scope,s[:1300]))
+                  super().handle_endtag(tag)
           def inspect(x):
               c,k=x['code'],x['field'];r=db[(c,2015,'annual')];f=filing(c,r)
-              out={q:x[q] for q in ('code','field','scope','receipt','profile')}
+              out={q:x[q] for q in ('code','field','scope','receipt','profile','anchors','sections')}
+              out['full_sections']={name:dict(total=desc(g['total']),rows=[desc(v) for v in g['rows']]) for name,g in ordered_bs_sections(f).items() if g and g.get('total')}
+              out['equity_total']=[desc(v) for v in f['rows'] if v.get('sj_div')=='BS' and normalized(v.get('account_nm')) in {'자본총계','부채총계'}]
               try:
                   u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
                   with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
                   with contextlib.redirect_stdout(io.StringIO()):
-                      allfacts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
-                  facts=[v for v in allfacts if v.get('kind')==k and v.get('status')=='verified']
-                  out['verified']=[dict(amount=v.get('amount_krw'),strategy=v.get('source_strategy'),mixed_parts=[dict(account=p.get('account_nm'),bucket=p.get('current_prior_krw'),borrowings=p.get('debt_current_prior_krw'),unit=p.get('unit_multiplier'),table=p.get('table_index')) for p in v.get('bucket_evidence',[]) if p.get('classification')=='mixed']) for v in facts]
-                  api=audited_ev_inputs_from_database({(c,2015,'annual'):f},c,0,balance_sheet_only=True)
-                  value=api.get('inputs',{}).get(k)
-                  if value is not None:
-                      out['verified']=[dict(amount=value,strategy=api.get('balance_evidence',{}).get(k,{}).get('source_strategy','dart_api'))]
-                  saved=r.get('ev_inputs',{}).get('values') or {}
-                  other_conflicts=[];assumed_lease_corrections=[]
-                  old_ev=r.get('ev_inputs',{});old_proof=(old_ev.get('balance_evidence') or {}).get('lease_liabilities',{})
-                  checks=list(allfacts)
-                  ap=api.get('balance_evidence',{}).get('lease_liabilities',{})
-                  if api.get('inputs',{}).get('lease_liabilities') is not None and ap:
-                      checks.append(dict(ap,kind='lease_liabilities',status='verified',amount_krw=api['inputs']['lease_liabilities']))
-                  for v in checks:
-                      q=v.get('kind');a=v.get('amount_krw');old=saved.get(q);strategy=v.get('source_strategy')
-                      if q!=k and old is not None and a is not None and v.get('status')=='verified' and abs(a-old)>=v.get('unit_multiplier',1):
-                          if (q=='lease_liabilities' and old==0 and a>0 and old_ev.get('lease_source_verified') is False
-                              and old_proof.get('status')=='assumed' and old_proof.get('source_strategy')=='dart_original_lease_balance_not_found'
-                              and strategy in {'dart_two_period_finance_lease_maturity_rows','original_two_period_separate_finance_lease_and_inventory'}
-                              and v.get('correction_from_krw')==0):
-                              correction=[old,a,strategy]
-                              if correction not in assumed_lease_corrections:assumed_lease_corrections.append(correction)
-                          else:other_conflicts.append([q,old,a,strategy])
-                  out.update(status='reviewed',scope_tables=0,other_conflicts=other_conflicts,assumed_lease_corrections=assumed_lease_corrections)
+                      facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
+                  out['lease_evidence']=[dict(amount=v.get('amount_krw'),prior=v.get('prior_krw'),strategy=v.get('source_strategy'),unit=v.get('unit_multiplier')) for v in facts if v.get('kind')=='lease_liabilities' and v.get('status')=='verified']
+                  out['saved_lease']=(r.get('ev_inputs',{}).get('values') or {}).get('lease_liabilities')
+                  out['saved_lease_evidence']=(r.get('ev_inputs',{}).get('balance_evidence') or {}).get('lease_liabilities',{}).get('source_strategy')
+                  facts=[v for v in facts if v.get('kind')==k and v.get('status')=='verified']
+                  out['verified']=[dict(amount=v.get('amount_krw'),strategy=v.get('source_strategy')) for v in facts]
+                  hits=[];seen=set();n_scope=0;paragraphs=[]
+                  terms=(r'정기예금|정기적금|금융기관예치금|단기금융상품|기타금융자산|단기금융자산|유동금융자산|기타유동자산|금융상품|금융자산|예치금|기타채권|기타수취채권|기타자산|미수금|선급금|만기보유|매도가능|은행예금|예금|예치보조금' if k==A else r'차입금|차입부채|사채|기타금융부채|기타부채|지급채무|금융부채|매입채무|수탁금|충당부채|선수금|이연수익|리스부채|차입원료|회생채무')
+                  for filename,raw in original_zip_texts(body):
+                      p=DiagnosticParser();p.feed(raw)
+                      paragraphs.extend(dict.fromkeys(s for scope,s in p.paragraph_hits if scope==x['scope']))
+                      for t in p.tables:
+                          if t.get('nested') or t.get('document_scope')!=x['scope']:continue
+                          n_scope+=1
+                          rows=[[normalized(v['text']) for v in row] for row in t['rows'] if row]
+                          if not 1<=len(rows)<=80 or max(map(len,rows))>18:continue
+                          unit=table_unit_evidence(t);m=UNIT_MULTIPLIERS.get(unit.get('unit'))
+                          ctx=normalized(t.get('local_unit_context'))+' '+normalized(t.get('section_label'))
+                          labels=' '.join(v[0] for v in rows if v);alltext=' '.join(' '.join(v) for v in rows)
+                          if not re.search(terms,labels+' '+ctx+' '+alltext[:3000]):continue
+                          match=[];vals=set();matched_anchors=[]
+                          for j,row in enumerate(rows):
+                              nums={parse_amount(v) for v in row[1:]};nums.discard(None);vals|=nums
+                              if not m:continue
+                              for a in x['anchors']:
+                                  p0,p1=a['pair']
+                                  if p0 and any(abs(v*m-p0)<m for v in nums) and any(abs(v*m-p1)<m for v in nums):
+                                      match.append(j);matched_anchors.append(a['name'])
+                          pair_match=bool(m and any(p0 and any(abs(v*m-p0)<m for v in vals) and any(abs(v*m-p1)<m for v in vals) for p0,p1 in [z['pair'] for z in x['anchors']]))
+                          score=16*bool(match)+6*pair_match+5*bool(re.search(terms,ctx))+2*bool(m)+2*bool(re.search(r'당기|전기|2015|2014|유동|비유동',alltext))
+                          if k==A and re.search(r'정기예금|금융기관예치금|단기금융상품|할부금융채권|미수금|대여금',labels):score+=5
+                          if k==D and re.search(r'차입금|미지급금|예수금|선수금|리스부채|사채',labels):score+=5
+                          if re.search(r'합계|소계|총계',labels):score+=2
+                          if re.search(r'정기예금|정기적금|금전신탁|예금종류|차입처|금융리스부채|장기연불미지급금|현재가치할인차금|상환보증금|수익증권|금융원가|당좌개설보증금|이자율',alltext):score+=7
+                          if re.search(r'요약재무제표|요약연결재무제표',ctx):score-=12
+                          if len(rows)>35:score-=6
+                          if re.search(r'기타채권|기타채무|기타유동부채|기타금융자산|기타비유동부채|차입금|금융상품|단기금융자산|사용이제한|사용제한',ctx) and len(rows)<=22 and not re.search(r'공정가치서열|세율|연령|특수관계|법인세비용|종업원급여|사외적립|이자율위험|유동성위험|포괄손익',ctx):score+=12
+                          if re.search(r'정기예금|정기적금|기업어음|환매조건부|RP|저축성보험|단기투자자산|미지급배당금|장기연불|금융리스부채|예치보조금|단기금융상품|임대보증금',alltext):score+=9
+                          if score<8:continue
+                          sig=json.dumps(rows,ensure_ascii=False)
+                          if sig in seen:continue
+                          seen.add(sig)
+                          hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=ctx[-850:],matches=sorted(set(match)),matched_anchors=sorted(set(matched_anchors)),score=score,rows=rows[:70],row_count=len(rows)))
+                  hits.sort(key=lambda v:-v['score'])
+                  out.update(status='reviewed',scope_tables=n_scope,hit_count=len(hits),hits=hits[:38],paragraphs=list(dict.fromkeys(paragraphs))[:28])
               except Exception as e:
                   out.update(status='error',error=type(e).__name__,message=str(e)[:140])
               return out
           with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
               result=list(pool.map(inspect,selected))
           for x in result:emit('PILOT100_CASE',x)
-          expected=json.loads("{\"101240\":[11500000000],\"105840\":[2944524000],\"002680\":[72998139925],\"002700\":[0],\"002810\":[0],\"004060\":[38575733617],\"004770\":[2000000000],\"004970\":[2560000000],\"005070\":[0],\"006400\":[543881171000],\"006840\":[0],\"008370\":[1917275402],\"009460\":[1055860000],\"011040\":[3397137882],\"011090\":[10500000000],\"011930\":[207634826909],\"012170\":[22293451633],\"014190\":[10000000],\"014710\":[54400000],\"017480\":[0],\"021320\":[247774742571],\"023800\":[126625303596],\"024120\":[0],\"025440\":[50495293697],\"025560\":[0],\"029460\":[2784183000],\"033790\":[3000000000],\"034220\":[4224231000000],\"035000\":[10641099595],\"035510\":[0],\"036930\":[94278645613],\"037400\":[0],\"037440\":[0],\"039860\":[3072000],\"042940\":[4575560838],\"046970\":[5096740000],\"049480\":[1823577328],\"049550\":[74535352845],\"049720\":[0],\"051380\":[10265720397],\"051630\":[64000000],\"053290\":[0],\"054300\":[16197177000],\"057030\":[6570000000],\"058470\":[59832000000],\"058860\":[0],\"074610\":[0],\"079000\":[28892169274],\"085670\":[47320935130],\"091440\":[300000000],\"092730\":[40000000],\"093320\":[0]}")
-          actual={x['code']:[v['amount'] for v in x.get('verified',[])] for x in result if x.get('verified')}
-          regressions={c:[a,actual.get(c)] for c,a in expected.items() if actual.get(c)!=a}
-          gains={c:a for c,a in actual.items() if c not in expected}
-          conflicts=[x['code'] for x in result if x.get('other_conflicts')]
-          errors=[x['code'] for x in result if x['status']!='reviewed']
-          corrections={x['code']:x['assumed_lease_corrections'] for x in result if x.get('assumed_lease_corrections')}
-          emit('PILOT100_GUARD',dict(regressions=regressions,gains=gains,conflicts=conflicts,errors=errors,assumed_lease_corrections=corrections))
-          replay_expected=json.loads("{\"003090\":[140106410810],\"008870\":[0],\"014790\":[184709985000],\"049080\":[420267000],\"054450\":[24000000000],\"032350\":[1687000000]}")
-          replay_disagreements={c:[a,actual.get(c)] for c,a in replay_expected.items() if actual.get(c)!=a}
-          emit('PILOT100_REPLAY_GUARD',replay_disagreements)
-          assert not regressions and not conflicts and not errors and not replay_disagreements
           emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
           PY
