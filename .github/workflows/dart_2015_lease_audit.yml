@@ -1,4 +1,4 @@
-name: DART 2015 mixed account 100 sample regression (read only)
+name: DART 2015 remaining 73 rules 100 sample regression (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 3389bd0183ca62cc01499518a3be9a63289ea229
+          ref: 881a1b87e1d3ccba721d37b01c5af3a5ddb8f997
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 275b3ba52b5634178aa3f9b50591e8d4aed840af
+          ref: 6493a7c2298259ef4bafe4de34ecda1e0547aa66
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: baseline
           persist-credentials: false
@@ -168,7 +168,7 @@ jobs:
           with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
               result=list(pool.map(inspect,selected))
           for x in result:emit('PILOT100_CASE',x)
-          expected=json.loads("{\"101240\":[11500000000],\"105840\":[2944524000],\"002810\":[0],\"004970\":[2560000000],\"011090\":[10500000000],\"014190\":[10000000],\"014710\":[54400000],\"017480\":[0],\"021320\":[247774742571],\"025560\":[0],\"033790\":[3000000000],\"036930\":[94278645613],\"037440\":[0],\"039860\":[3072000],\"042940\":[4575560838],\"049480\":[1823577328],\"049550\":[74535352845],\"051380\":[10265720397],\"051630\":[64000000],\"053290\":[0],\"057030\":[6570000000],\"079000\":[28892169274],\"092730\":[40000000],\"093320\":[0]}")
+          expected=json.loads("{\"101240\":[11500000000],\"105840\":[2944524000],\"002810\":[0],\"004970\":[2560000000],\"008370\":[1917275402],\"009460\":[1055860000],\"011090\":[10500000000],\"014190\":[10000000],\"014710\":[54400000],\"017480\":[0],\"021320\":[247774742571],\"025560\":[0],\"033790\":[3000000000],\"034220\":[4224231000000],\"036930\":[94278645613],\"037440\":[0],\"039860\":[3072000],\"042940\":[4575560838],\"049480\":[1823577328],\"049550\":[74535352845],\"051380\":[10265720397],\"051630\":[64000000],\"053290\":[0],\"057030\":[6570000000],\"079000\":[28892169274],\"092730\":[40000000],\"093320\":[0]}")
           actual={x['code']:[v['amount'] for v in x.get('verified',[])] for x in result if x.get('verified')}
           regressions={c:[a,actual.get(c)] for c,a in expected.items() if actual.get(c)!=a}
           gains={c:a for c,a in actual.items() if c not in expected}
