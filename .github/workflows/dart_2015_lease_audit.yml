@@ -1,4 +1,4 @@
-name: DART 2015 cross-note 100 sample regression v10 (read only)
+name: DART 2015 cross-note 100 sample regression v11 (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: f7741de94534d5602171fbbd9528774d6210f0b1
+          ref: b501beea729af69f462b32ad44c637fc0e0151db
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -208,6 +208,9 @@ jobs:
           errors=[x['code'] for x in result if x['status']!='reviewed']
           corrections={x['code']:x['assumed_lease_corrections'] for x in result if x.get('assumed_lease_corrections')}
           emit('PILOT100_GUARD',dict(regressions=regressions,gains=gains,conflicts=conflicts,errors=errors,assumed_lease_corrections=corrections))
-          assert not regressions and not conflicts and not errors
+          replay_expected=json.loads("{\"003090\":[140106410810],\"008870\":[0],\"014790\":[184709985000],\"049080\":[420267000],\"054450\":[24000000000],\"032350\":[1687000000]}")
+          replay_disagreements={c:[a,actual.get(c)] for c,a in replay_expected.items() if actual.get(c)!=a}
+          emit('PILOT100_REPLAY_GUARD',replay_disagreements)
+          assert not regressions and not conflicts and not errors and not replay_disagreements
           emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
           PY
