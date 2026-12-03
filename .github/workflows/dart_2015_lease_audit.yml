@@ -1,4 +1,4 @@
-name: Dispatch existing Stage 2 collection for 2015 (v12)
+name: Pause 2015 Stage 2 continuation after saved checkpoints
 on:
   push:
     branches:
@@ -9,35 +9,17 @@ permissions:
   actions: write
   contents: read
 jobs:
-  dispatch:
+  pause:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check active Stage 2 and launch production 2015 collector
+      - name: Pause new production Stage 2 launches without cancelling active runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
-          runs=$(gh run list --repo "$repo" --workflow financial_inputs.yml --limit 30 --json databaseId,status,conclusion,url,createdAt,headBranch,event)
-          active=$(jq -c '[.[] | select(.status != "completed")]' <<< "$runs")
-          if [[ $(jq 'length' <<< "$active") != 0 ]]; then
-            echo "STAGE2_ALREADY_ACTIVE $active"
-            exit 0
-          fi
-          before=$(jq -r '.[].databaseId' <<< "$runs")
-          gh workflow run financial_inputs.yml --repo "$repo" --ref main \
-            -f stock_code= -f batch_index=0 -f batch_size=25 -f batch_count=4 \
-            -f retry_incomplete_only=true -f continue_year=true -f universe_sha256= \
-            -f start_year=2015 -f end_year=2015
-          echo "STAGE2_DISPATCH_ACCEPTED year=2015 batch_index=0 batch_size=25 batch_count=4 retry_incomplete_only=true continue_year=true"
-          for i in {1..15}; do
-            sleep 4
-            runs=$(gh run list --repo "$repo" --workflow financial_inputs.yml --limit 10 --json databaseId,status,conclusion,url,createdAt,headBranch,event)
-            new=$(jq -c --arg before "$before" '[.[] | select(.headBranch=="main" and .event=="workflow_dispatch") | select(.databaseId as $id | (($before|split("\n")|map(select(length>0)|tonumber))|index($id)|not))]' <<< "$runs")
-            if [[ $(jq 'length' <<< "$new") != 0 ]]; then
-              echo "STAGE2_DISPATCH_RUN $new"
-              exit 0
-            fi
-          done
-          echo "STAGE2_DISPATCH_ACCEPTED_RUN_ID_PENDING"
+          gh workflow disable financial_inputs.yml --repo "$repo"
+          gh api "repos/$repo/actions/workflows/financial_inputs.yml" --jq '{name,state}'
+          gh run list --repo "$repo" --workflow financial_inputs.yml --limit 5 --json databaseId,status,conclusion,url,createdAt
+          echo STAGE2_PAUSED_NEW_RUNS_ACTIVE_CHECKPOINTS_UNTOUCHED
