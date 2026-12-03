@@ -1,4 +1,4 @@
-name: DART 2015 remaining 18 focused diagnostic v22 (read only)
+name: DART 2015 remaining specific notes v22 (read only)
 on:
   push:
     branches:
@@ -26,10 +26,10 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Inspect current remaining 18 original statements
-        working-directory: private
+      - name: Targeted original filing notes
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        working-directory: private
         run: |
           python - <<'PY'
           import collections,concurrent.futures,contextlib,gzip,io,json,os,pickle,re,urllib.parse,urllib.request
@@ -58,6 +58,12 @@ jobs:
           '001520':r'회생채무|파생상품부채|회생계획|변제계획|출자전환',
           '032540':r'매각예정부채|매각예정|2,662,486|2,662|중단영업'
           }
+          codes=['003280','019210','001520','038680','001440']
+          forced={'003280':set(range(84,101))|{105,106,125,139,147},'019210':set(range(576,593)), '001520':set(range(337,345)), '038680':{42,43,44,45,46,47,48,64,65,69,70,76,77,78,79,80,81,82},'001440':set()}
+          targets['003280']=r'BBCHP|국적취득|금융리스|리스부채|리스료|선박리스|장기연불|장기미지급금'
+          targets['019210']=r'금융리스|리스부채|최소리스료|리스료|유동성대체'
+          targets['001520']=r'특수관계자채무|85,000|특수관계자.{0,20}채무|특수관계자.{0,20}대여|회생채무'
+          targets['038680']=r'자사주펀드|자사주매입|자기주식취득신탁|신탁예금|단기금융자산|919,680|905,189'
           class P(TableParser):
               def __init__(self):super().__init__();self.paras=[]
               def handle_endtag(self,t):
@@ -78,11 +84,11 @@ jobs:
                       if len(rr)>70 or not rr:continue
                       rowtext=' '.join(' '.join(q) for q in rr)
                       match=re.search(target,rowtext)
-                      if not match:continue
+                      if not match and t["table_index"] not in forced[c]:continue
                       # keep actual matching original tables and their scope, units and
                       # nearby headings, not unrelated business/risk data.
                       hits=len(re.findall(target,rowtext))
-                      priority=hits*2 + 3*(t['document_scope']==scope)
+                      priority=100*(t["table_index"] in forced[c])+hits*2 + 3*(t['document_scope']==scope)
                       if len(rr)<4:priority-=2
                       if t['document_scope_evidence'] and '주석' in t['document_scope_evidence']:priority+=3
                       # Useful small tables and balances, prioritize exact selected context.
@@ -91,11 +97,11 @@ jobs:
                       out.append((priority,dict(file=f,table=t['table_index'],scope=t['document_scope'],heading=t['document_scope_evidence'],unit=table_unit_evidence(t),local=normalized(t['local_unit_context'])[-400:],section=normalized(t['section_label'])[-200:],prev=prev if len(prev)<=3 else [],rows=rr)))
                   pp=[dict(scope=sc,heading=h,text=x[:1800]) for sc,h,x in p.paras if sc in (scope,None) and re.search(target,x) and len(x)<4000]
                   if pp:
-                      out.append((-100,dict(file=f,paragraphs=pp[:25])))
+                      out.append((-100,dict(file=f,paragraphs=pp[:45])))
               tt=sorted([h for p,h in out if p>=0],key=lambda h:h['table'])
               # Capture all high-value small matching tables, even if one table is only a footnote.
               scored=sorted([(p,h) for p,h in out if p>=0],key=lambda a:-a[0])
-              keep=sorted([h for p,h in scored[:40]],key=lambda h:(h['file'],h['table']))
+              keep=sorted([h for p,h in scored[:50]],key=lambda h:(h['file'],h['table']))
               api=[dict(n=x['account_nm'],cur=x.get('thstrm_amount'),prev=x.get('frmtrm_amount'),ord=x.get('ord'),id=x.get('account_id')) for x in r['api_rows'] if x.get('sj_div')=='CF' and re.search(target,normalized(x['account_nm']))]
               return dict(code=c,scope=scope,receipt=receipt,tables=keep,paras=[v for p,h in out if p==-100 for v in h['paragraphs']],api_cf=api)
           def safe(c):
