@@ -1,4 +1,4 @@
-name: DART 2015 remaining inventory patterns 100 sample regression v20 (read only)
+name: DART 2015 remaining inventory patterns 100 sample regression v21 (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 04cfd891df8df5d1343c1b43d68284dde3963043
+          ref: 2b7097bdffea57a69f025b963f104f3456b48af6
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 9ef65ca65082ce602be5b558d17c51d8eb12b040
+          ref: 1f9abb0c92df32b0d20c3797443337e60a7d26cc
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: baseline
           persist-credentials: false
@@ -155,13 +155,14 @@ jobs:
           expected={"101240":[11500000000],"105840":[2944524000],"112610":[16767510000],"002680":[72998139925],"002700":[0],"002810":[0],"003090":[140106410810],"004060":[38575733617],"004370":[152076832687],"004770":[2000000000],"004970":[2560000000],"005070":[0],"006200":[9060000000],"006400":[543881171000],"006840":[0],"008370":[1917275402],"008870":[0],"009460":[1055860000],"011040":[3397137882],"011090":[10500000000],"011930":[207634826909],"012170":[22293451633],"014190":[10000000],"014710":[54400000],"014790":[184709985000],"017480":[0],"021320":[247774742571],"023800":[126625303596],"024120":[0],"025440":[50495293697],"025560":[0],"029460":[2784183000],"032350":[1687000000],"033790":[3000000000],"034220":[4224231000000],"035000":[10641099595],"035510":[0],"036930":[94278645613],"037400":[0],"037440":[0],"039860":[3072000],"042940":[4575560838],"046970":[5096740000],"048530":[3108000000],"049080":[420267000],"049480":[1823577328],"049550":[74535352845],"049720":[0],"049830":[13341000000],"051380":[10265720397],"051630":[64000000],"053290":[0],"054300":[16197177000],"054450":[24000000000],"057030":[6570000000],"058470":[59832000000],"058860":[0],"074610":[0],"079000":[28892169274],"085670":[47320935130],"091440":[300000000],"092730":[40000000],"093320":[0],"002820":[2596476000],"007980":[1155649000],"012450":[521642304078],"020180":[0],"029480":[7491000000],"030720":[5253200000],"036570":[0],"071670":[0],"036540":[365449628467],"046210":[15182441225],"004450":[0],"037270":[1001483649]}
           actual={x['code']:[v['amount'] for v in x.get('verified',[])] for x in result if x.get('verified')}
           expected.update({"018880":[5000000000],"006280":[132685581512],"025880":[46379031156],"008600":[116602094483]})
+          expected.update({"048870":[1000000]})
           regressions={c:[a,actual.get(c)] for c,a in expected.items() if actual.get(c)!=a}
           gains={c:a for c,a in actual.items() if c not in expected}
           conflicts=[x['code'] for x in result if x.get('other_conflicts')]
           errors=[x['code'] for x in result if x['status']!='reviewed']
           corrections={x['code']:x['assumed_lease_corrections'] for x in result if x.get('assumed_lease_corrections')}
           emit('PILOT100_GUARD',dict(regressions=regressions,gains=gains,conflicts=conflicts,errors=errors,assumed_lease_corrections=corrections))
-          replay_expected={"048870":[1000000]}
+          replay_expected={"089790":[2170000000],"065690":[16365310380]}
           replay_disagreements={c:[a,actual.get(c)] for c,a in replay_expected.items() if actual.get(c)!=a}
           emit('PILOT100_REPLAY_GUARD',replay_disagreements)
           assert not regressions and not conflicts and not errors and not replay_disagreements and gains==replay_expected
