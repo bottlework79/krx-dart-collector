@@ -1,4 +1,4 @@
-name: DART 2015 remaining 21 full filing reconciliation v20 (read only)
+name: DART 2015 remaining 21 API cash-flow reconciliation v20 (read only)
 on:
   push:
     branches:
@@ -26,7 +26,7 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Read original statements and additional descriptive evidence
+      - name: Reconcile API cash flow captions and original statement scale
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -36,70 +36,28 @@ jobs:
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
           from analysis.financials.coverage_core import normalized
           cases=json.loads("[{\"code\":\"001440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003748\",\"profile\":[\"current_assets:기타유동성금융자산\",\"current_assets:단기금융자산\"],\"a\":[[\"단기금융자산\",[103282219000,5781365000]],[\"기타유동성금융자산\",[23105701000,56435530000]]],\"ts\":[137,117,153,155,166,107,109,115,139,141,143,145,268,111,113,147,158,164,168,150,106,163,165,86,148,151,156,134,350,353,162,175,160,375,306,339,341,345],\"focus\":[134,135,136,137,138,147,175]},{\"code\":\"001520\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330004390\",\"profile\":[\"noncurrent_liabilities:비유동회생채무\",\"noncurrent_liabilities:파생상품부채\"],\"a\":[[\"파생상품부채\",[289391380,0]],[\"비유동회생채무\",[2405143691,56587489569]]],\"ts\":[55,56,135,136,60,48,131,182,66,70,44,59,188,189,32,174,63,47,53,158,10,58,117,119,166,51,128,22,190,191,192,141,57,130,145,159,62,71,132,133,91,151,152,171,172,174,175,187],\"focus\":[204,205,206,207,211,339,340,188,189]},{\"code\":\"003280\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329000856\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:장기금융부채\"],\"a\":[[\"단기금융부채\",[179698353881,155500569370]],[\"기타유동부채\",[3598834019,2704245806]],[\"장기금융부채\",[308805134171,207677371913]],[\"기타비유동금융부채\",[637810000,639246000]]],\"ts\":[87,97,86,93,88,84,89,49,91,92,147,76,90,105,102,157,148,125,85,94,95,96,99,100,101,139,152,98,106,142,40,103,104,149,158,140,39,20],\"focus\":[85,86,87,88,89,90,91,92,93,94,95,96,97,98,105,106,139,145,146,147]},{\"code\":\"003960\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002483\",\"profile\":[\"current_assets:기타유동금융자산\"],\"a\":[[\"기타유동금융자산\",[5093548224,385221680]]],\"ts\":[124,132,130,126,138,136,273,123,267,184,186,195,203,100,128,146,221,271,269,230,232,268,102,98,115],\"focus\":[124,125,128,129,130,131,132,133,134,135]},{\"code\":\"009070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003704\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기금융자산\"],\"a\":[[\"단기금융자산\",[12274000000,18761973374]],[\"기타금융자산\",[2885961312,1547921236]]],\"ts\":[162,134,144,129,96,123,125,127,136,138,140,142,164,168,170,172,174,176,178,114,128,131,133,166,165,148,146,150,152,154,205,222,230,115,226,228,236,244,192,194,200,202,204,208,196,206,198,253],\"focus\":[133,134,135,136,140,158,159,160,161,162,163,164]},{\"code\":\"013520\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516001697\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:만기보유금융자산\"],\"a\":[[\"만기보유금융자산\",[325000,0]],[\"기타금융자산\",[31109442963,3020257077]]],\"ts\":[121,123,306,125,194,106,209,109,169,234,242,84,163,167,165,298,236,238,240,308,313,248,250,252,254,315,107,317,82],\"focus\":[107,109,121,122,123,124,125,236,238]},{\"code\":\"014470\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160513004949\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기차입금\"],\"a\":[[\"단기차입금\",[100000000,0]],[\"기타유동부채\",[2827587207,4410731281]]],\"ts\":[68,89,90,128,132,133,134,55,47,76,122,91,92,115,116,135,137,126,87,88,93,94,124,46],\"focus\":[86,87,88,89,90,91,92,93,94,95,96,97,132,133,134]},{\"code\":\"015230\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001002\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타채권\"],\"a\":[[\"기타채권\",[779028945,1532918264]],[\"기타금융자산\",[46105944000,38106668400]]],\"ts\":[39,49,36,35,37,40,44,45,46,47,48,50,52,53,82,89,75,120,38,54,104,121,32,51,12,108,109,63,65,15,18,34,95,110,122,21,127,61,41,78,76,77,67],\"focus\":[34,35,36,37,38,39,40,41,42,44,45,49,82,83,84,85,86,89,90,94]},{\"code\":\"019210\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001815\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:당기손익인식금융부채\"],\"a\":[[\"당기손익인식금융부채\",[64551460,0]],[\"기타유동부채\",[2348189238,3003327247]]],\"ts\":[588,579,582,498,576,565,585,636,647,649,577,583,586,500,476,482,663,510,574,601,602,603,604,674,678,492,493,503,661,672,491,675,676,679,686,688,486,489,594,596,592,593,595,598,485,590,600,589,511,670],\"focus\":[575,576,577,578,579,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,500,574,588]},{\"code\":\"032540\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000895\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"current_liabilities:매각예정부채\"],\"a\":[[\"기타지급채무\",[3380286468,2431393563]],[\"기타유동부채\",[475386755,361690873]],[\"매각예정부채\",[2662486,2662486]]],\"ts\":[53,54,55,56,63,77,12,57,35,37,88,21,40,70,85,29,78,87,64,26,79],\"focus\":[33,34,35,36,37,53,54,55,76,78,79,80,94,95,96,120,121]},{\"code\":\"034310\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002839\",\"profile\":[\"current_assets:기타단기금융자산\"],\"a\":[[\"기타단기금융자산\",[50617829912,55841875480]]],\"ts\":[89,90,153,190,71,154,160,208,212,55,88,45,11,73,77,91,97,98,99,100,101,83,86,87,95,57,74,96,102,93,94,166,168,171,180,191,192,56,155,162,58,59,181,218,62,47,61,14],\"focus\":[71,73,77,89,90,91,92,93,94,95,96]},{\"code\":\"038680\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330000439\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\",\"current_assets:단기금융자산\"],\"a\":[[\"단기금융자산\",[23796958077,11767939105]],[\"기타채권\",[665250979,845209827]],[\"기타유동자산\",[408880371,410532357]]],\"ts\":[48,122,42,33,38,31,44,47,43,115,102,32,34,35,37,39,41,90,120,45,46,110,101,50,99,30,100,106,140,54,97,113,114,116,117,52,53,57],\"focus\":[30,31,35,36,42,43,44,45,46,54,55,56,64,65,69,70,76,77,78,79,122,156]},{\"code\":\"047920\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160516001937\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:hierarchy\"],\"a\":[[\"기타유동금융부채\",[147959850,161416516]],[\"장기차입금\",[2516000000,2686666000]],[\"사채\",[850000000,0]]],\"ts\":[179,123,131,181,145,114,203,205,135,118,183,213,101,186,187,216,302,306,107,119,189,191,211,215,242,273,276,296,105,185,192,195,256,249,193,214,245,269,280,240,163,165,358,270],\"focus\":[177,178,179,180,181,182,183,184,185,186,187,188,189,190,118,119,123,131]},{\"code\":\"048870\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160331001202\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기금융자산\"],\"a\":[[\"단기금융자산\",[1000000,13998640000]],[\"기타유동금융자산\",[615985000,2899584500]]],\"ts\":[84,156,76,114,71,184,155,143,59,123,77,79,110,72,74,83,86,144,163,182,78,80,85,134,173,179,183,65,81,82,167,168,169,170,172,174,175,176,107,177,178,181,122,133,146,147,64,66],\"focus\":[70,71,72,73,74,75,76,77,78,79,80,81,156]},{\"code\":\"053700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002758\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:만기보유금융자산\"],\"a\":[[\"단기금융자산\",[7138775859,5821165947]],[\"만기보유금융자산\",[15180000,19800000]]],\"ts\":[76,128,59,102,60,136,133,135,124,122,123,75,77,130,45,126,144,58,89,112,118,127,134,143,119,41,39,43],\"focus\":[57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,122,123,128]},{\"code\":\"065690\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330000871\",\"profile\":[\"current_assets:기타(수취)채권\",\"current_assets:단기금융자산\",\"current_assets:단기투자자산\"],\"a\":[[\"단기금융자산\",[16365310380,17912133678]],[\"단기투자자산\",[1453564529,0]],[\"기타(수취)채권\",[387778570,3292332404]]],\"ts\":[103,119,218,98,109,89,81,99,223,204,128,130,208,75,188,221,101,111,123,216],\"focus\":[99,101,103,104,105,106,111,218]},{\"code\":\"080580\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001861\",\"profile\":[\"current_assets:기타채권\",\"current_assets:단기금융자산\"],\"a\":[[\"단기금융자산\",[845000000,690000000]],[\"기타채권\",[273632557,575208093]]],\"ts\":[222,220,208,210,149,200,204,224,90,202,206,227,229,70,77,84,86,88,96,98,101,103,105,74,99,82,94,73,75,225,176,184,186,239,59,10,199,131,139,141],\"focus\":[80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,200,204]},{\"code\":\"089030\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516000925\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타유동자산\"],\"a\":[[\"기타금융자산\",[736571956,2992018714]],[\"기타유동자산\",[1381020299,1400594840]]],\"ts\":[163,165,146,138,119,126,128,130,132,134,136,144,150,148,151,152,153,155,140,121,123,142,276,110,112,124,183,185,231,233,278,291,99,93,111,274,200,198],\"focus\":[130,134,144,146,147,148,161,162,163,164,165,166]},{\"code\":\"089790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160512000794\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:선급공사원가\"],\"a\":[[\"선급공사원가\",[816514676,0]],[\"기타유동자산\",[959889071,6519323185]]],\"ts\":[76,61,69,73,77,62,67,68,83,132,64,116,59,70,71,74,72,75,130,134,87,63,94,129,56,50,88,157],\"focus\":[67,68,70,71,76,77,132]},{\"code\":\"100220\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002015\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타자산\"],\"a\":[[\"기타금융자산\",[600000000,0]],[\"기타자산\",[2732791420,3445009655]]],\"ts\":[90,73,75,77,78,74,76,79,80,159,81,82,83,63,86,113,114,62,66,67,68,69,71,72,84,85,87,88,89,161,166,70,50,115,128,134,135,136,120,131,149,48,52,54,158],\"focus\":[66,73,74,79,80,81,82,83,84,85,86,87,88]},{\"code\":\"101140\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002929\",\"profile\":[\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\"],\"a\":[[\"기타유동부채\",[84738561,98880454]],[\"기타비유동부채\",[362800947,361391204]]],\"ts\":[55,131,56,57,96,54,39,40,41,58,68,94,92,27,33,38,87,93,102,31,78,80,81,90,69,117,86,163,47,53,62,64,49,52,63,65,48,50,51,59,60,66,46,61,67,72,75,76,77,73,74,79,71,70],\"focus\":[48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,87,92,93,96]}]")
-          class P(TableParser):
-           def __init__(self):
-            super().__init__();self.paras=[]
-           def handle_endtag(self,tag):
-            if tag.lower() in ('p','title','subtitle') and self._paragraph is not None:
-             a=normalized(' '.join(self._paragraph))
-             if a:self.paras.append((self.document_scope,self.document_scope_evidence,a))
-            super().handle_endtag(tag)
+          import gzip,pickle
+          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
           def inspect(x):
-           c=x['code'];scope=x['scope'];asset=x['field']!='borrowings'
            try:
+            c=x['code'];r=d[(c,2015,'annual')]
+            rows=[{k:q.get(k) for k in ('ord','sj_div','account_id','account_nm','thstrm_amount','frmtrm_amount','bfefrmtrm_amount','account_detail')} for q in r['api_rows'] if q.get('sj_div')=='CF']
+            pat=r'금융상품|금융자산|예금|예치금|정부보조금|국고보조금|리스|현금및현금성자산|현금흐름|이자수익|증권'
+            rs=[q for q in rows if re.search(pat,normalized(q.get('account_nm') or ''))]
+            # Compare the public receipt original's adjacent caption table and the CF.
             u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
-            with urllib.request.urlopen(u,timeout=60) as r:body=r.read(32*1024*1024+1)
-            targets=[v for a,p in x['a'] for v in p if v not in (None,0)]
-            def amount(q):
-             p=q.replace(',','').strip()
-             if re.fullmatch(r'\(?\d+\)?',p):return int(p.strip('()'))
-            def matches(q):
-             a=amount(q)
-             return a is not None and any(abs(a*m-b)<m for b in targets for m in (1,1000,1000000) if a>0)
-            # Original main statements are often not retained by the focused note diagnostics.
-            def bs(rr):
-             if len(rr)<12:return False
-             labs={q[0].replace(' ','') for q in rr if q}
-             return len(labs&{'유동자산','비유동자산','유동부채','비유동부채','자산총계','부채총계','자본총계','자산합계','부채합계','자본합계'})>=5
-            detail=r'예금|예적금|예ㆍ적금|예·적금|예치금|수익증권|신탁|양도성|CD|RP|금융기관|저축성|보험|금융상품|단기금융|금전신탁|투자금이행|담보제공' if asset else r'회생채무|매각예정|중단영업|기타유동부채|기타비유동부채|기타유동금융부채|국고보조금|정부보조금|파생상품부채|금융리스|장기연불|분할지급|분할전|분할후|분할로인한|차입원료|이자부채|차입부채|차입금총'
-            out=[];paras=[];main=[]; seen=set()
+            with urllib.request.urlopen(u,timeout=60) as f:body=f.read(32*1024*1024+1)
+            cf=[]
             for fn,raw in original_zip_texts(body):
-             p=P();p.feed(raw)
-             for sc,heading,a in p.paras:
-              if len(a)>6500 or not re.search(detail,a):continue
-              if re.search(r'기업회계기준서제|보험수리적손익|사외적립자산|경제적효익의유입|보험수리|계약상현금흐름의특성',a):continue
-              if a in seen:continue
-              seen.add(a)
-              score=5*(sc==scope)+3*len(re.findall(detail,a))
-              score+=10*bool(re.search(r'구성|내역|금액|잔액|전액|만기|정기|현금흐름|지급|분류|합계',a))
-              score+=25*any(str(k) in a.replace(',','') for k in targets)
-              if score>=13:paras.append(dict(scope=sc,heading=heading,score=score,text=a[:2000]))
-             for t in p.tables:
-              if t.get('nested'):continue
-              rr=[[normalized(k['text']) for k in row] for row in t['rows']]
-              if not rr:continue
-              sc=t.get('document_scope');local=normalized(t.get('local_unit_context',''));section=t.get('section_label','')
-              rec=dict(file=fn,table=t['table_index'],scope=sc,scope_heading=t.get('document_scope_evidence'),unit=table_unit_evidence(t),local=local,section=section[:250],rows=rr)
-              if bs(rr):
-               # include the entire balance sheet for both periods and both scopes if available
-               main.append(rec);continue
-              if len(rr)>120:continue
-              hits=[i for i,row in enumerate(rr) if any(matches(v) for v in row)]
-              product=[i for i,row in enumerate(rr) if re.search(detail,' '.join(row))]
-              if not hits and not product and not re.search(detail,local):continue
-              if not hits and (sc!=scope or not product or len(rr)>45):continue
-              score=12*len(hits)+min(20,3*len(product))+6*(sc==scope)+8*(t['table_index'] not in x['ts'])+3*(t['table_index'] not in x['focus'])
-              if re.search(r'사외적립자산|퇴직급여|보험수리',str(rr[:3])+local):score-=20
-              if t['table_index'] in x['focus'] and not hits:score-=8
-              if score<12:continue
-              if len(rr)>45:
-               keep={0,1,2,len(rr)-1}
-               for j in hits+product:keep.update(i for i in range(max(0,j-1),min(len(rr),j+2)))
-               rec['rows']=[rr[j] for j in sorted(keep)];rec['truncated_rows']=True
-              rec['score']=score;out.append(rec)
-            out.sort(key=lambda v:-v['score']);paras.sort(key=lambda v:-v['score'])
-            return dict(code=c,statements=main[:5],paras=paras[:25],notes=out[:28])
-           except Exception as e:return dict(code=c,error=type(e).__name__,message=str(e)[:160])
+             p=TableParser();p.feed(raw)
+             for i,t in enumerate(p.tables):
+              if t.get('document_scope')!=x['scope'] or t.get('nested'):continue
+              rr=[[normalized(q['text']) for q in row] for row in t['rows']]
+              if not any(q and re.search(r'투자활동(?:으로인한)?현금흐름',q[0]) for q in rr) or not any(q and re.search(r'영업활동(?:으로인한)?현금흐름',q[0]) for q in rr):continue
+              near=[dict(table=z['table_index'],unit=table_unit_evidence(z),local=z.get('local_unit_context'),rows=[[normalized(q['text']) for q in row] for row in z['rows']]) for z in p.tables[max(0,i-2):i] if len(z['rows'])<=5]
+              cf.append(dict(file=fn,table=t['table_index'],unit=table_unit_evidence(t),local=t.get('local_unit_context'),scope=t.get('document_scope_evidence'),prev=near,rows=[q for q in rr if q and (re.search(pat,q[0]) or q==rr[0])]))
+            return dict(code=c,scope=r['scope'],api_cf=rs,original_cf=cf)
+           except Exception as e:return dict(code=x['code'],error=type(e).__name__,message=str(e)[:160])
           with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-           for x in pool.map(inspect,cases):print('V20_DETAIL '+json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
+           for x in pool.map(inspect,cases):print('V20_CF '+json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
           PY
