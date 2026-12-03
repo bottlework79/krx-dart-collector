@@ -1,4 +1,4 @@
-name: DART 2015 remaining 37 multi-table diagnosis v15 (read only)
+name: DART 2015 targeted adjacent note diagnosis v15b (read only)
 on:
   push:
     branches:
@@ -120,6 +120,7 @@ jobs:
           fixed_codes=set('001440 002820 003960 004450 007980 009070 013520 015230 018880 030720 034310 038680 048870 053700 065690 071670 080580 089030 089790 100220 001520 003280 006280 008600 012450 014470 019210 020180 025880 029480 032540 036540 036570 037270 046210 047920 101140'.split())
           selected=[x for x in cases if x['code'] in fixed_codes]
           assert len(selected)==37 and {x['code'] for x in selected}==fixed_codes
+          selected=[x for x in selected if x['code'] in '012450 020180 037270 046210 101140 006280 014470 008600 019210 032540 029480 036540 001520 025880 047920 007980 071670 004450 009070 015230 018880 080580 089030 089790 100220 048870 034310'.split()]
           selected=selected[int(os.environ['DIAG_GROUP'])::3]
           emit('PILOT100_SELECTION',dict(single_blockers=counts,selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
           class DiagnosticParser(TableParser):
@@ -159,7 +160,10 @@ jobs:
                           unit=table_unit_evidence(t);m=UNIT_MULTIPLIERS.get(unit.get('unit'))
                           ctx=normalized(t.get('local_unit_context'))+' '+normalized(t.get('section_label'))
                           labels=' '.join(v[0] for v in rows if v);alltext=' '.join(' '.join(v) for v in rows)
-                          if len(rows)>70 or not re.search(terms,alltext+' '+ctx):continue
+                          near={'012450':(290,320),'020180':(80,84),'037270':(139,148),'046210':(85,100),'101140':(46,80),'006280':(117,130),'014470':(87,94),'007980':(89,104),'071670':(53,64),'004450':(60,85)}
+                          bounds=near.get(c,(-1,-1))
+                          focus=bounds[0]<=t['table_index']<=bounds[1]
+                          if len(rows)>70 or (not focus and not re.search(terms+'|예수금|임대보증금|미지급비용|매각예정|비금융|기타의유동자산|주식매수권|미지급법인세|기타유동부채|기타비유동부채',alltext+' '+ctx)):continue
                           match=[];vals=set();matched_anchors=[]
                           for j,row in enumerate(rows):
                               nums={parse_amount(v) for v in row[1:]};nums.discard(None);vals|=nums
@@ -178,13 +182,14 @@ jobs:
                           if len(rows)>35:score-=6
                           if re.search(r'기타채권|기타채무|기타유동부채|기타금융자산|기타비유동부채|차입금|금융상품|단기금융자산|사용이제한|사용제한',ctx) and len(rows)<=22 and not re.search(r'공정가치서열|세율|연령|특수관계|법인세비용|종업원급여|사외적립|이자율위험|유동성위험|포괄손익',ctx):score+=12
                           if re.search(r'정기예금|정기적금|기업어음|환매조건부|RP|저축성보험|단기투자자산|미지급배당금|장기연불|금융리스부채|예치보조금|단기금융상품|임대보증금',alltext):score+=9
+                          if focus:score+=100
                           if score<0:score=0
                           sig=json.dumps(rows,ensure_ascii=False)
                           if sig in seen:continue
                           seen.add(sig)
                           hits.append(dict(file=filename,table=t['table_index'],unit=unit,context=ctx[-850:],matches=sorted(set(match)),matched_anchors=sorted(set(matched_anchors)),score=score,rows=rows[:70],row_count=len(rows)))
                   hits.sort(key=lambda v:-v['score'])
-                  out.update(status='reviewed',scope_tables=n_scope,hit_count=len(hits),hits=hits[:38],paragraphs=[s for s in dict.fromkeys(paragraphs) if not re.search(r'최초인식|회계정책|기업회계기준서|후속측정|내용연수|기준서제',s)][:28])
+                  out.update(status='reviewed',scope_tables=n_scope,hit_count=len(hits),hits=hits[:48],paragraphs=[s for s in dict.fromkeys(paragraphs) if not re.search(r'최초인식|회계정책|기업회계기준서|후속측정|내용연수|기준서제',s)][:28])
               except Exception as e:
                   out.update(status='error',error=type(e).__name__,message=str(e)[:140])
               return out
