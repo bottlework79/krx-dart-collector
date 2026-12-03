@@ -1,4 +1,4 @@
-name: DART 2015 cross-note 100 sample regression v12 (read only)
+name: Dispatch existing Stage 2 collection for 2015 (v12)
 on:
   push:
     branches:
@@ -6,212 +6,38 @@ on:
     paths:
       - .github/workflows/dart_2015_lease_audit.yml
 permissions:
+  actions: write
   contents: read
 jobs:
-  audit:
+  dispatch:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: 5e53024c046e9844849c4da6e704a30b5051bcba
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: private
-          persist-credentials: false
-          sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
-            analysis/financials
-            collectors/financial
-            collectors/dart
-            validation/financials/test_smoke.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: dbada578382ab8db6bacf54608552f61b61f5145
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: baseline
-          persist-credentials: false
-          sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
-            analysis/financials
-            collectors/financial
-            collectors/dart
-          sparse-checkout-cone-mode: false
-      - name: Compare full 2015 API-only balance extraction and regression tests
+      - name: Check active Stage 2 and launch production 2015 collector
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          for repo in baseline private; do
-            (cd "$repo" && python - <<'PY'
-          import gzip,pickle,json
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          out={}
-          for k,r in sorted(d.items()):
-              if k[1:]!=(2015,'annual'):continue
-              f=dict(ticker=k[0],year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-              out[k[0]]=audited_ev_inputs_from_database({k:f},k[0],0,balance_sheet_only=True).get('inputs',{})
-          with open('../'+('api_baseline.json' if __import__('os').path.basename(__import__('os').getcwd())=='baseline' else 'api_candidate.json'),'w') as fp:json.dump(out,fp)
-          PY
-            )
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          runs=$(gh run list --repo "$repo" --workflow financial_inputs.yml --limit 30 --json databaseId,status,conclusion,url,createdAt,headBranch,event)
+          active=$(jq -c '[.[] | select(.status != "completed")]' <<< "$runs")
+          if [[ $(jq 'length' <<< "$active") != 0 ]]; then
+            echo "STAGE2_ALREADY_ACTIVE $active"
+            exit 0
+          fi
+          before=$(jq -r '.[].databaseId' <<< "$runs")
+          gh workflow run financial_inputs.yml --repo "$repo" --ref main \
+            -f stock_code= -f batch_index=0 -f batch_size=25 -f batch_count=4 \
+            -f retry_incomplete_only=true -f continue_year=true -f universe_sha256= \
+            -f start_year=2015 -f end_year=2015
+          echo "STAGE2_DISPATCH_ACCEPTED year=2015 batch_index=0 batch_size=25 batch_count=4 retry_incomplete_only=true continue_year=true"
+          for i in {1..15}; do
+            sleep 4
+            runs=$(gh run list --repo "$repo" --workflow financial_inputs.yml --limit 10 --json databaseId,status,conclusion,url,createdAt,headBranch,event)
+            new=$(jq -c --arg before "$before" '[.[] | select(.headBranch=="main" and .event=="workflow_dispatch") | select(.databaseId as $id | (($before|split("\n")|map(select(length>0)|tonumber))|index($id)|not))]' <<< "$runs")
+            if [[ $(jq 'length' <<< "$new") != 0 ]]; then
+              echo "STAGE2_DISPATCH_RUN $new"
+              exit 0
+            fi
           done
-          python - <<'PY'
-          import json,collections
-          a=json.load(open('api_baseline.json'));b=json.load(open('api_candidate.json'))
-          changes=[];gains=[]
-          for c,vs in a.items():
-              for k,v in vs.items():
-                  w=b[c].get(k)
-                  if v is not None and w!=v:changes.append([c,k,v,w])
-                  elif v is None and w is not None:gains.append([c,k,w])
-          print('PILOT100_FULL_API',json.dumps(dict(total=len(a),changes=changes,gains=gains),ensure_ascii=False))
-          assert not changes,changes
-          print('SEOYEON_API_BASELINE',json.dumps(dict(before=a.get('007860'),after=b.get('007860')),ensure_ascii=False))
-          PY
-          cd private
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > /tmp/stage2_candidate_tests.log 2>&1 || (tail -n 80 /tmp/stage2_candidate_tests.log; exit 1)
-          tail -n 5 /tmp/stage2_candidate_tests.log
-      - name: Check DART availability before fixed 100 original requests
-        id: availability
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          python - <<'PY'
-          import urllib.parse,urllib.request,os,io,zipfile,xml.etree.ElementTree as ET
-          url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no='20160330003748'))
-          available=False
-          try:
-              with urllib.request.urlopen(url,timeout=60) as r:body=r.read(32*1024*1024+1)
-              available=zipfile.is_zipfile(io.BytesIO(body))
-              if available:print('DART_PROBE valid ZIP')
-              else:
-                  root=ET.fromstring(body)
-                  print('DART_PROBE status='+str(root.findtext('status'))+' message='+str(root.findtext('message')))
-          except Exception as e:print('DART_PROBE error='+type(e).__name__)
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('available='+str(available).lower()+'\n')
-          PY
-      - name: Select 50 asset and 50 borrowing single-blocker reports and inspect originals
-        if: steps.availability.outputs.available == 'true'
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          python - <<'PY'
-          import collections,concurrent.futures,contextlib,gzip,io,json,multiprocessing,os,pickle,re,urllib.parse,urllib.request
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair,_complete_direct_bs_debt,_complete_direct_bs_asset_buckets,audited_ev_inputs_from_database
-          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount,UNIT_MULTIPLIERS
-          from analysis.financials.coverage_core import normalized
-          from collectors.financial.collect_inputs import original_ev_balance_inputs
-          C=collections.Counter
-          A='eligible_short_financial_assets';D='borrowings'
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          def emit(mark,x):print(mark,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
-          def values(r):
-              d={}
-              for k in ('depreciation','amortization'):
-                  if k in r.get('da_inputs',{}):d[k]=r['da_inputs'][k].get('amount_krw')
-                  else:
-                      a={v['amount_krw'] for v in r.get('original_da_rows',[]) if v.get('kind')==k and v.get('approved') and v.get('amount_krw') is not None}
-                      d[k]=next(iter(a)) if len(a)==1 else None
-              d.update(r.get('ev_inputs',{}).get('values') or {})
-              d.update({k:v.get('amount_krw') if v.get('status')=='verified' else None for k,v in r.get('ratio_inputs',{}).items()})
-              return d
-          def desc(r):return [r.get('ord'),normalized(r.get('account_nm')),r.get('account_id'),r.get('thstrm_amount'),r.get('frmtrm_amount')]
-          prior=set('003070 004080 005610 009450 011780 014440 002320 005290 002720 004150 004560 023150 051600 060370 005440 016090 036800 052400 070300 104040 009680 016880 011560 025000 032960 035420 056080 065950 003080 030520 033540 045100 052220 127710 002460 003200 004540 004990 005800 013720'.split())
-          def filing(c,r):return dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-          def row_ok(r,detail,section):
-              g=dict(total=r,rows=[r]+detail)
-              if section=='current_assets':return _complete_direct_bs_asset_buckets({section:g}) is not None
-              zero=dict(thstrm_amount='0',frmtrm_amount='0')
-              gg={k:dict(total=zero,rows=[]) for k in ('current_liabilities','noncurrent_liabilities')}
-              gg[section]=g
-              return _complete_direct_bs_debt(gg) is not None
-          cases=[];counts=C();pcounts=C()
-          for key,r in sorted(db.items()):
-              if key[1:]!=(2015,'annual'):continue
-              m=[k for k,v in values(r).items() if v is None]
-              if m not in ([A],[D]):continue
-              c=key[0];field=m[0];counts[field]+=1
-              sec=ordered_bs_sections(filing(c,r));groups=('current_assets',) if field==A else ('current_liabilities','noncurrent_liabilities')
-              profile=[];anchors=[];sections={}
-              for name in groups:
-                  g=sec.get(name)
-                  if not g:profile.append(name+':missing');continue
-                  sections[name]=dict(total=desc(g['total']),rows=[desc(x) for x in g['rows']])
-                  hier=_legacy_bs_top_rows(g,name)
-                  if hier is None:
-                      profile.append(name+':hierarchy')
-                      for row in g['rows']:
-                          p=_bs_pair(row)
-                          if p and min(p)>=0 and p[0]>0 and re.search(r'금융|차입|사채|기타부채|기타유동부채|기타비유동부채',normalized(row.get('account_nm'))):anchors.append(dict(section=name,name=normalized(row.get('account_nm')),pair=p,account_id=row.get('account_id')))
-                      continue
-                  top,child=hier
-                  for row in top:
-                      p=_bs_pair(row)
-                      if not p or p[0]==0:continue
-                      detail=child.get(id(row),[])
-                      if not row_ok(row,detail,name):
-                          label=normalized(row.get('account_nm'));profile.append(name+':'+label)
-                          anchors.append(dict(section=name,name=label,pair=p,account_id=row.get('account_id'),detail=[desc(x) for x in detail]))
-              profile=tuple(sorted(set(profile))) or ('other',)
-              pcounts[(field,profile)]+=1
-              if c not in prior and r.get('source_receipt'):
-                  cases.append(dict(code=c,field=field,scope=r['scope'],receipt=r['source_receipt'],profile=profile,anchors=anchors,sections=sections))
-          fixed_codes=set(["003960","004970","014790","014710","089030","005070","112610","054450","091440","105840","003090","009070","015230","080580","002820","004770","006840","009460","037440","053700","100220","001440","002700","004450","006400","007980","008870","013520","014190","018880","024120","025560","030720","034310","037400","038680","039860","046970","048530","048870","049080","049480","054300","057030","058470","065690","071670","074610","079000","089790","021320","033790","101140","017480","042940","092730","101240","047920","049720","049830","058860","085670","093320","001520","002680","002810","003280","004060","004370","006200","006280","008370","008600","011040","011090","011930","012170","012450","014470","019210","020180","023800","025440","025880","029460","029480","032350","032540","034220","035000","035510","036540","036570","036930","037270","046210","049550","051380","051630","053290"])
-          selected=[x for x in cases if x['code'] in fixed_codes]
-          assert len(selected)==100 and {x['code'] for x in selected}==fixed_codes
-          emit('PILOT100_SELECTION',dict(single_blockers=counts,selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
-          def inspect(x):
-              c,k=x['code'],x['field'];r=db[(c,2015,'annual')];f=filing(c,r)
-              out={q:x[q] for q in ('code','field','scope','receipt','profile')}
-              try:
-                  u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
-                  with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
-                  with contextlib.redirect_stdout(io.StringIO()):
-                      allfacts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
-                  facts=[v for v in allfacts if v.get('kind')==k and v.get('status')=='verified']
-                  out['verified']=[dict(amount=v.get('amount_krw'),strategy=v.get('source_strategy'),mixed_parts=[dict(account=p.get('account_nm'),bucket=p.get('current_prior_krw'),borrowings=p.get('debt_current_prior_krw'),unit=p.get('unit_multiplier'),table=p.get('table_index')) for p in v.get('bucket_evidence',[]) if p.get('classification')=='mixed']) for v in facts]
-                  api=audited_ev_inputs_from_database({(c,2015,'annual'):f},c,0,balance_sheet_only=True)
-                  value=api.get('inputs',{}).get(k)
-                  if value is not None:
-                      out['verified']=[dict(amount=value,strategy=api.get('balance_evidence',{}).get(k,{}).get('source_strategy','dart_api'))]
-                  saved=r.get('ev_inputs',{}).get('values') or {}
-                  other_conflicts=[];assumed_lease_corrections=[]
-                  old_ev=r.get('ev_inputs',{});old_proof=(old_ev.get('balance_evidence') or {}).get('lease_liabilities',{})
-                  checks=list(allfacts)
-                  ap=api.get('balance_evidence',{}).get('lease_liabilities',{})
-                  if api.get('inputs',{}).get('lease_liabilities') is not None and ap:
-                      checks.append(dict(ap,kind='lease_liabilities',status='verified',amount_krw=api['inputs']['lease_liabilities']))
-                  for v in checks:
-                      q=v.get('kind');a=v.get('amount_krw');old=saved.get(q);strategy=v.get('source_strategy')
-                      if q!=k and old is not None and a is not None and v.get('status')=='verified' and abs(a-old)>=v.get('unit_multiplier',1):
-                          if (q=='lease_liabilities' and old==0 and a>0 and old_ev.get('lease_source_verified') is False
-                              and old_proof.get('status')=='assumed' and old_proof.get('source_strategy')=='dart_original_lease_balance_not_found'
-                              and strategy in {'dart_two_period_finance_lease_maturity_rows','original_two_period_separate_finance_lease_and_inventory'}
-                              and v.get('correction_from_krw')==0):
-                              correction=[old,a,strategy]
-                              if correction not in assumed_lease_corrections:assumed_lease_corrections.append(correction)
-                          else:other_conflicts.append([q,old,a,strategy])
-                  out.update(status='reviewed',scope_tables=0,other_conflicts=other_conflicts,assumed_lease_corrections=assumed_lease_corrections)
-              except Exception as e:
-                  out.update(status='error',error=type(e).__name__,message=str(e)[:140])
-              return out
-          with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
-              result=list(pool.map(inspect,selected))
-          for x in result:emit('PILOT100_CASE',x)
-          expected=json.loads("{\"101240\":[11500000000],\"105840\":[2944524000],\"002680\":[72998139925],\"002700\":[0],\"002810\":[0],\"004060\":[38575733617],\"004770\":[2000000000],\"004970\":[2560000000],\"005070\":[0],\"006400\":[543881171000],\"006840\":[0],\"008370\":[1917275402],\"009460\":[1055860000],\"011040\":[3397137882],\"011090\":[10500000000],\"011930\":[207634826909],\"012170\":[22293451633],\"014190\":[10000000],\"014710\":[54400000],\"017480\":[0],\"021320\":[247774742571],\"023800\":[126625303596],\"024120\":[0],\"025440\":[50495293697],\"025560\":[0],\"029460\":[2784183000],\"033790\":[3000000000],\"034220\":[4224231000000],\"035000\":[10641099595],\"035510\":[0],\"036930\":[94278645613],\"037400\":[0],\"037440\":[0],\"039860\":[3072000],\"042940\":[4575560838],\"046970\":[5096740000],\"049480\":[1823577328],\"049550\":[74535352845],\"049720\":[0],\"051380\":[10265720397],\"051630\":[64000000],\"053290\":[0],\"054300\":[16197177000],\"057030\":[6570000000],\"058470\":[59832000000],\"058860\":[0],\"074610\":[0],\"079000\":[28892169274],\"085670\":[47320935130],\"091440\":[300000000],\"092730\":[40000000],\"093320\":[0]}")
-          expected.update(json.loads("{\"003090\":[140106410810],\"008870\":[0],\"014790\":[184709985000],\"049080\":[420267000],\"054450\":[24000000000],\"032350\":[1687000000]}"))
-          actual={x['code']:[v['amount'] for v in x.get('verified',[])] for x in result if x.get('verified')}
-          regressions={c:[a,actual.get(c)] for c,a in expected.items() if actual.get(c)!=a}
-          gains={c:a for c,a in actual.items() if c not in expected}
-          conflicts=[x['code'] for x in result if x.get('other_conflicts')]
-          errors=[x['code'] for x in result if x['status']!='reviewed']
-          corrections={x['code']:x['assumed_lease_corrections'] for x in result if x.get('assumed_lease_corrections')}
-          emit('PILOT100_GUARD',dict(regressions=regressions,gains=gains,conflicts=conflicts,errors=errors,assumed_lease_corrections=corrections))
-          replay_expected=json.loads("{\"004370\":[152076832687],\"049830\":[13341000000]}")
-          replay_disagreements={c:[a,actual.get(c)] for c,a in replay_expected.items() if actual.get(c)!=a}
-          emit('PILOT100_REPLAY_GUARD',replay_disagreements)
-          assert not regressions and not conflicts and not errors and not replay_disagreements and gains==replay_expected
-          emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
-          PY
+          echo "STAGE2_DISPATCH_ACCEPTED_RUN_ID_PENDING"
