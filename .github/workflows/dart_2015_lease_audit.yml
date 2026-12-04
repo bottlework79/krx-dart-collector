@@ -1,4 +1,4 @@
-name: DART 2015 v28 three priority complete financial instrument and lease evidence (read only)
+name: DART 2015 v28 precise captions and footnotes in priority reports (read only)
 on:
   push:
     branches:
@@ -60,31 +60,19 @@ jobs:
                   super().handle_starttag(t,a)
           def scan(code):
               scope,receipt=meta[code]
-              pat=r'금융기관|예금|예치|단기금융|장단기금융|장기금융|만기보유|이자율위험|금리위험|이자수익|유동성금융|기타유동자산|기타채권|대여금|사용제한|담보제공|금융상품의범주|연결범위|연결대상' if code!='019210' else r'리스|차입금|차입부채|유동성대체|기타유동부채|기타비유동부채|기타금융부채|당기손익인식금융부채|미지급비용|기타채무|이자비용|할부|비현금거래'
-              out=[]
-              try:
-                  for file,raw in original_zip_texts(get(receipt)):
-                      p=Trace();p.feed(raw)
-                      for t in p.tables:
-                          if t['nested']:continue
-                          i=t['table_index'];major=p.majors.get(i) or ''
-                          rows=[[normalized(c['text']) for c in r] for r in t['rows']]
-                          if not 2<=len(rows)<=100:continue
-                          labels=' '.join(' '.join(r[:3]) for r in rows)
-                          if not re.search(pat,labels):continue
-                          # include all matching primary consolidated notes and non-consolidated evidence with explicit product identities
-                          cfs=t['document_scope']==scope
-                          core=re.search(r'금융리스|리스료|리스부채|예치금|정기예금|정기적금|단기금융상품|단기금융자산|장단기금융상품|기타단기금융자산|이자율위험',labels)
-                          if not cfs and not core:continue
-                          if not ('재무에관한사항' in major or '경영진단' in major or not major):continue
-                          if len(rows)>42 and not re.search(r'유동자산|유동부채|현금흐름',labels):continue
-                          out.append(dict(file=file,table=i,major=major,scope=t['document_scope'],unit=table_unit_evidence(t),section=t['section_label'],rows=rows,context=[x for x in p.events if i-1<=x[0]<=i+1 and re.search(pat,x[3])][-5:]))
-                      para=[x for x in p.events if re.search(pat,x[3]) and re.search(r'정기예금|금융기관예치|단기금융상품|단기금융자산|기타단기금융자산|금융리스|리스료|유동성대체|현재가치|미지급비용',x[3])]
-                      for x in para:
-                          if '재무에관한사항' in (x[1] or '') or '경영진단' in (x[1] or '') or not x[1]:
-                              print('V28_PARA '+json.dumps(dict(code=code,file=file,event=x),ensure_ascii=False,separators=(',',':')),flush=True)
-                  for t in out:print('V28_TABLE '+json.dumps(dict(code=code,**t),ensure_ascii=False,separators=(',',':')),flush=True)
-                  print('V28_DONE '+json.dumps(dict(code=code,tables=len(out)),ensure_ascii=False),flush=True)
-              except Exception as e:print('V28_ERROR '+json.dumps(dict(code=code,error=type(e).__name__)),flush=True)
+              wanted={'053700': [39,45,56,57,58,59,77,122,123,128,133,135,146,270,271], '034310':[45,51,71,73,77,89,90,153,190,211,212,365,366], '019210':[476,482,573,574,575,576,577,578,579,580,581,582,583,584,585,586,587,588,589,590,591,592,593,664,665,666,667,670,671,672,673,674,675,676,677,678,679,940,941,942,943,944]}[code]
+              for file,raw in original_zip_texts(get(receipt)):
+                  if receipt not in file:continue
+                  p=Trace();p.feed(raw)
+                  print('V28_CAPTION '+json.dumps(dict(code=code,file=file,events=[x for x in p.events if x[0] in wanted]),ensure_ascii=False,separators=(',',':')),flush=True)
+                  for t in p.tables:
+                      i=t['table_index']
+                      if i not in wanted or t['nested']:continue
+                      rows=[[normalized(c['text']) for c in r] for r in t['rows']]
+                      if len(rows)>80:rows=rows[:15]
+                      print('V28_DETAIL '+json.dumps(dict(code=code,table=i,scope=t['document_scope'],context=t.get('local_unit_context'),rows=rows),ensure_ascii=False,separators=(',',':')),flush=True)
+                  # all original text events outside finance chapters for possible product/lender terms
+                  terms=r'금융기관예치금|정기예금|정기적금|리스부채|금융리스|리스료|단기금융상품|단기금융자산|기타단기금융자산'
+                  print('V28_OTHER '+json.dumps(dict(code=code,events=[x for x in p.events if re.search(terms,x[3]) and '재무에관한사항' not in (x[1] or '') and '경영진단' not in (x[1] or '')]),ensure_ascii=False,separators=(',',':')),flush=True)
           for code in meta:scan(code)
           PY
