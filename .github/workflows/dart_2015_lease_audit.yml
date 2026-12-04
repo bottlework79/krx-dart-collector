@@ -1,4 +1,4 @@
-name: DART 2015 remaining specific notes v22 (read only)
+name: DART 2015 targeted product and liability note review (read only)
 on:
   push:
     branches:
@@ -20,7 +20,6 @@ jobs:
           path: private
           persist-credentials: false
           sparse-checkout: |
-            data/financial_inputs/2015.pkl.gz
             analysis/financials
             collectors/financial
             collectors/dart
@@ -36,7 +35,6 @@ jobs:
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount
           from analysis.financials.coverage_core import normalized
           from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
           codes=['019210','003280','047920','014470','101140','100220','080580','015230','038680','034310','089030','053700','001440','009070','013520','003960','001520','032540']
           targets={
           '019210':r'원화금융리스|외화금융리스|리스료|최소리스료|리스부채|금융리스|유동성대체|당기손익인식금융부채|기타유동부채|매입채무및기타채무',
@@ -58,12 +56,10 @@ jobs:
           '001520':r'회생채무|파생상품부채|회생계획|변제계획|출자전환',
           '032540':r'매각예정부채|매각예정|2,662,486|2,662|중단영업'
           }
-          codes=['003280','019210','001520','038680','001440']
-          forced={'003280':set(range(84,101))|{105,106,125,139,147},'019210':set(range(576,593)), '001520':set(range(337,345)), '038680':{42,43,44,45,46,47,48,64,65,69,70,76,77,78,79,80,81,82},'001440':set()}
-          targets['003280']=r'BBCHP|국적취득|금융리스|리스부채|리스료|선박리스|장기연불|장기미지급금'
-          targets['019210']=r'금융리스|리스부채|최소리스료|리스료|유동성대체'
-          targets['001520']=r'특수관계자채무|85,000|특수관계자.{0,20}채무|특수관계자.{0,20}대여|회생채무'
-          targets['038680']=r'자사주펀드|자사주매입|자기주식취득신탁|신탁예금|단기금융자산|919,680|905,189'
+          codes=['080580','034310','100220','015230','032540']
+          forced={'080580':set(range(80,105))|set(range(196,224))|{65,239},'034310':set(range(88,106))|{51,190,191,192},'100220':set(range(73,90))|{47,54},'015230':set(range(78,90))|{66,67,68,69,70,71},'032540':set(range(90,100))|{119,120,121,122}}
+          targets.update({'080580':r'단기금융자산|장단기금융자산|장기금융자산|예금|예치금|기타채권|금융상품|고정이자율|변동이자율|유동성대체','034310':r'기타단기금융자산|금융상품|정기예금|예치금|이자수익|기타유동자산','100220':r'스마트누리|정기예금|정기적금|금융기관예치금|이행보증|기타금융자산|기타자산','015230':r'금융기관예치금|단기금융상품|정기예금|정기적금|금융상품|기타유동자산|기타채권','032540':r'알키미|매각예정부채|중단영업|기타지급채무|기타유동부채'})
+          receipts={'080580':('CFS','20160330001861'),'034310':('CFS','20160330002839'),'100220':('CFS','20160330002015'),'015230':('CFS','20160330001002'),'032540':('CFS','20160330000895')}
           class P(TableParser):
               def __init__(self):super().__init__();self.paras=[]
               def handle_endtag(self,t):
@@ -71,7 +67,7 @@ jobs:
                       s=normalized(' '.join(self._paragraph));self.paras.append((self.document_scope,self.document_scope_evidence,s))
                   super().handle_endtag(t)
           def one(c):
-              r=db[(c,2015,'annual')];scope=r['scope'];receipt=r['source_receipt']; target=targets[c]
+              scope,receipt=receipts[c]; target=targets[c]
               q='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=receipt))
               with urllib.request.urlopen(q,timeout=80) as resp:body=resp.read(32*1024*1024+1)
               out=[]
@@ -101,13 +97,12 @@ jobs:
               tt=sorted([h for p,h in out if p>=0],key=lambda h:h['table'])
               # Capture all high-value small matching tables, even if one table is only a footnote.
               scored=sorted([(p,h) for p,h in out if p>=0],key=lambda a:-a[0])
-              keep=sorted([h for p,h in scored[:50]],key=lambda h:(h['file'],h['table']))
-              api=[dict(n=x['account_nm'],cur=x.get('thstrm_amount'),prev=x.get('frmtrm_amount'),ord=x.get('ord'),id=x.get('account_id')) for x in r['api_rows'] if x.get('sj_div')=='CF' and re.search(target,normalized(x['account_nm']))]
-              return dict(code=c,scope=scope,receipt=receipt,tables=keep,paras=[v for p,h in out if p==-100 for v in h['paragraphs']],api_cf=api)
+              keep=sorted([h for p,h in scored[:60]],key=lambda h:(h['file'],h['table']))
+              return dict(code=c,scope=scope,receipt=receipt,tables=keep,paras=[v for p,h in out if p==-100 for v in h['paragraphs']])
           def safe(c):
               try:return one(c)
               except Exception as e:return dict(code=c,error=type(e).__name__,message=str(e)[:150])
           with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
               for x in ex.map(safe,codes):
-                  print('V22_DETAIL '+json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
+                  print('V22_FOLLOWUP '+json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
           PY
