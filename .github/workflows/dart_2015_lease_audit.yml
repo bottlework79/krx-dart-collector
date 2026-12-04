@@ -25,7 +25,7 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Targeted original filing notes
+      - name: Targeted original filing notes (no DB checkout)
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         working-directory: private
