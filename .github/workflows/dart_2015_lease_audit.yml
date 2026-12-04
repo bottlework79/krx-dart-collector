@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 25a329be68448fbeb8a5d4259d27cf9497965bdf
+          ref: aca572466e498e9d9601ae6ee865a285a1f74760
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -178,7 +178,7 @@ jobs:
           assert all(not x['verified'] for x in priority.values()),priority
           assert any(p['current_prior_krw']==[7138775859,5821165947] for p in priority['053700']['product_blockers']),priority['053700']
           assert any(p['current_prior_krw']==[50617829912,55841875480] for p in priority['034310']['product_blockers']),priority['034310']
-          assert any(p['disclosed_current_lease_krw']==[6403409000,8090530000] and p['unallocated_current_transfer_krw']==[27808979000,10619019000] for p in priority['019210']['lease_blockers']),priority['019210']
+          assert any(p['disclosed_current_lease_krw']==[6403409000,8090530000] and p['unallocated_current_transfer_krw']==[27808979000,10619019000] and p['explicit_debt_and_bonds_krw']==[306541524437,352842250148] for p in priority['019210']['lease_blockers']),priority['019210']
           bank_case=next(x for x in result if x['code']=='080580')
           assert bank_case['bank_maturity_proofs'] and bank_case['verified'][0]['amount']==845000000,bank_case
           emit('PILOT100_BANK_MATURITY',bank_case['bank_maturity_proofs'])
