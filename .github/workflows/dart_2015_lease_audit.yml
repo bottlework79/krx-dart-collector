@@ -31,7 +31,7 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import collections,concurrent.futures,contextlib,gzip,io,json,os,pickle,re,time,urllib.parse,urllib.request
+          import collections,concurrent.futures,contextlib,gzip,io,json,multiprocessing,os,pickle,re,time,urllib.parse,urllib.request
           from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair,audited_ev_inputs_from_database
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount
           from analysis.financials.coverage_core import normalized
@@ -158,7 +158,7 @@ jobs:
                       tables+=picked
                   return dict(x,status='reviewed',documents=documents,bs=summaries,verified=verified,api_value=api.get('inputs',{}).get(field),diagnostics=reduced),tables
               except Exception as e:return dict(x,status='error',error=type(e).__name__,message=str(e)[:150]),[]
-          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+          with concurrent.futures.ProcessPoolExecutor(max_workers=5,mp_context=multiprocessing.get_context('fork')) as pool:
               results=list(pool.map(inspect,selected))
           for case,tables in results:
               emit('V29_CASE',case)
