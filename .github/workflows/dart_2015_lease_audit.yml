@@ -1,4 +1,4 @@
-name: DART historical disposal and restructuring liability origin (read only)
+name: DART 2015 remaining inventory patterns 100 sample regression v25 exact 100220 trace (read only)
 on:
   push:
     branches:
@@ -10,130 +10,64 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 622a7b7e094773e0b1f49b25401fdda63c933cb2
+          ref: 8700a68c126c5f799c5271feb7b185418dbb9dd3
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
           sparse-checkout: |
+            data/financial_inputs/2015.pkl.gz
             analysis/financials
             collectors/financial
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Trace origin of unchanged held-for-sale liabilities and restructuring notes (no DB checkout)
+      - name: Trace exact 100220 proof and remaining current bucket completeness
+        working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        working-directory: private
         run: |
           python - <<'PY'
-          import collections,concurrent.futures,io,json,os,re,time,urllib.parse,urllib.request,xml.etree.ElementTree as ET,zipfile
-          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
-          from analysis.financials.coverage_core import normalized
-          meta=json.loads(r'''{"100220":["CFS","20160330002015"],"101140":["OFS","20160330002929"],"019210":["CFS","20160516001815"],"003280":["CFS","20160329000856"],"047920":["OFS","20160516001937"],"014470":["CFS","20160513004949"],"080580":["CFS","20160330001861"],"015230":["CFS","20160330001002"],"038680":["CFS","20160330000439"],"034310":["CFS","20160330002839"],"089030":["CFS","20160516000925"],"053700":["CFS","20160330002758"],"001440":["CFS","20160330003748"],"009070":["CFS","20160330003704"],"013520":["CFS","20160516001697"],"003960":["CFS","20160516002483"],"001520":["CFS","20160330004390"],"032540":["CFS","20160330000895"]}''')
-          meta={c:meta[c] for c in ('032540','101140','001520')}
-          years={'032540':('2011','2012','2013'),'101140':('2011','2012','2013'),'001520':('2013','2014')}
-          key=os.environ['DART_API_KEY']
-          def get(ep,**params):
-              params['crtfc_key']=key
-              url='https://opendart.fss.or.kr/api/'+ep+'?'+urllib.parse.urlencode(params)
-              for n in range(3):
-                  try:
-                      with urllib.request.urlopen(url,timeout=80) as resp: return resp.read(45*1024*1024)
-                  except Exception:
-                      if n==2: raise
-                      time.sleep(2+n)
-          def listing(corp,year,cutoff):
-              query_year=int(year)+1
-              a=json.loads(get('list.json',corp_code=corp,bgn_de=str(query_year)+'0101',end_de=str(query_year)+'1231',pblntf_ty='A',page_count=100,last_reprt_at='N'))
-              pattern=r'사업보고서.*\('+str(year)+r'\.12\)'
-              if a.get('status')!='000':return [],a.get('status')
-              return [x for x in a.get('list',[]) if re.search(pattern,x.get('report_nm','')) and x['rcept_no']<=cutoff],a.get('status')
-          asset_targets={
-          '001440':r'단기금융자산|기타금융자산|정기예적금|정기예금|기타유동자산',
-          '003960':r'단기금융상품|기타유동금융자산|금융기관예치금|정기예금|기타금융자산|기타유동자산',
-          '009070':r'단기금융자산|장기금융자산|정기예금|금융상품|기타금융자산|기타유동자산',
-          '013520':r'기타금융자산|정기예금|정기적금|단기금융상품|기타유동자산',
-          '015230':r'금융상품|정기예금|정기적금|기타금융자산|기타유동자산',
-          '034310':r'기타단기금융자산|정기예금|정기적금|금융기관예치금|기타유동자산',
-          '038680':r'단기금융자산|정기예금|자사주펀드|신탁예금|기타유동자산',
-          '053700':r'단기금융자산|단기금융상품|정기예금|정기적금|기타유동자산',
-          '080580':r'단기금융자산|장단기금융자산|장기금융자산|정기예금|정기적금|기타유동자산',
-          '089030':r'장단기금융상품|단기금융상품|정기예금|기타금융자산|기타유동자산',
-          '100220':r'스마트누리|이행보증|기타금융자산|정기예금|정기적금|기타자산'}
-          debt_targets={
-          '001520':r'회생채무|회생계획|특수관계자채무|특수관계자대여|변제계획|채무조정|출자전환|대여금채무',
-          '003280':r'장기연불미지급금|장기연불|장기미지급금|기타금융부채|사채|차입금',
-          '014470':r'기타유동부채|기타비유동부채|미지급비용|기타부채|차입금|유동성대체',
-          '019210':r'원화금융리스|외화금융리스|최소리스료|금융리스부채|금융리스|기타유동부채|차입금',
-          '032540':r'알키미|매각예정부채|매각예정비유동자산과직접관련|처분자산|중단영업|2,662,486|2,662|폐업|청산|기타지급채무',
-          '047920':r'기타유동금융부채|기타비유동금융부채|기타부채|미지급비용|장기미지급금|차입금',
-          '101140':r'기타유동부채|기타비유동부채|보증금|장기미지급금|반품충당부채|차입금|기타금융부채'}
-          targets={**asset_targets,**debt_targets}
-          def scan(code,year,receipt,scope):
-              body=get('document.xml',rcept_no=receipt)
-              items=[]
-              class P(TableParser):
-                  def __init__(self): super().__init__();self.paras=[]
-                  def handle_endtag(self,t):
-                      if t.lower() in ('p','title','subtitle') and self._paragraph is not None:
-                          s=normalized(' '.join(self._paragraph))
-                          if len(s)<2400 and re.search(targets[code],s):self.paras.append((self.document_scope,self.document_scope_evidence,s))
-                      super().handle_endtag(t)
-              for f,s in original_zip_texts(body):
-                  p=P();p.feed(s)
-                  for i,t in enumerate(p.tables):
-                      if t['nested'] or t['document_scope'] not in (scope,None):continue
-                      rows=[[normalized(x['text'])[:300] for x in r] for r in t['rows']]
-                      if not 2<=len(rows)<=85:continue
-                      txt=' '.join(' '.join(r) for r in rows)
-                      if not re.search(targets[code],txt):continue
-                      sec=normalized(t['section_label'])
-                      labels=' '.join(' '.join(r[:2]) for r in rows)
-                      # Prioritize specific instrument names and exact balances rather than generic risk narrative.
-                      detail=r'정기예|정기적|예입처|예치금|금전신탁|자사주펀드|스마트누리|이행보증|알키미|매각예정부채|최소리스료|금융리스|회생채무|장기연불|장기미지급금'
-                      score=10*bool(re.search(detail,labels))+min(16,len(re.findall(targets[code],labels))*3)+4*bool(re.search('주석',t['document_scope_evidence'] or ''))
-                      score+=5*bool(re.search(r'당기말|전기말|201[456]\.12\.31|201[456]년12월31일',txt[:450]))
-                      if re.search('유동자산',labels) and re.search('비유동자산',labels) and re.search('자산총계',labels):score+=40
-                      if re.search(r'재무상태표',sec) and ('자산총계' in labels or '부채총계' in labels):score+=15
-                      if re.search(r'금융자산|금융부채|기타자산|기타부채|차입금|금융상품|리스|중단영업',sec):score+=3
-                      if re.search(r'합계|소계|총계',labels):score+=2
-                      if len(rows)>55:score-=6
-                      prev=[[normalized(x['text'])[:300] for x in r] for r in p.tables[i-1]['rows']] if i else []
-                      # main report gets priority; audit attachments separately tagged
-                      if f.endswith('/'+receipt+'.xml') or f==receipt+'.xml':score+=8
-                      items.append((score,dict(file=f,table=t['table_index'],scope=t['document_scope'],heading=t['document_scope_evidence'],unit=table_unit_evidence(t),local=normalized(t['local_unit_context'])[-200:],section=sec[-180:],prev=prev if len(prev)<=3 else [],rows=rows)))
-                  paras=[dict(scope=sc,heading=h,text=x[:700]) for sc,h,x in p.paras if sc in (scope,None) and re.search(targets[code],x)]
-                  if paras:items.append((-1,dict(file=f,paras=paras[:9])))
-              ts=sorted([v for score,v in sorted(items,key=lambda a:-a[0]) if score>=0][:35],key=lambda a:(a['file'],a['table']))
-              return dict(code=code,year=year,receipt=receipt,scope=scope,tables=ts,paras=[x for score,v in items if score==-1 for x in v['paras']][:25])
-          def safe(job):
-              code,year,corp=job
-              scope,original=meta[code]
-              try:
-                  if not corp:return dict(code=code,year=year,error='corp_code_missing')
-                  reports,status=listing(corp,year,original)
-                  if not reports:return dict(code=code,year=year,error='report_missing',status=status)
-                  # initial annual report rather than later amendment; record alternatives for provenance
-                  report=min(reports,key=lambda x:x['rcept_no'])
-                  result=scan(code,year,report['rcept_no'],scope)
-                  result['report_name']=report['report_nm']
-                  result['alternatives']=[(r['rcept_no'],r['report_nm']) for r in reports]
-                  return result
-              except Exception as e:return dict(code=code,year=year,error=type(e).__name__)
-          with zipfile.ZipFile(io.BytesIO(get('corpCode.xml'))) as z:
-              root=ET.fromstring(z.read(z.namelist()[0]))
-          corps={x.findtext('stock_code','').strip():x.findtext('corp_code') for x in root.findall('list')}
-          jobs=[(code,year,corps.get(code)) for code in meta for year in years[code]]
-          print('ORIGIN_START '+json.dumps(dict(jobs=len(jobs),mapped=sum(code in corps for code in meta))),flush=True)
-          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-              futures=[ex.submit(safe,j) for j in jobs]
-              for f in concurrent.futures.as_completed(futures):
-                  result=f.result()
-                  print('ORIGIN_DIAG '+json.dumps(result,ensure_ascii=False,separators=(',',':')),flush=True)
-          print('ORIGIN_DONE',flush=True)
+          import gzip,pickle,json,io,contextlib,os,sys,urllib.parse,urllib.request
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
+          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair
+          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
+          c='100220';k=(c,2015,'annual');r=d[k]
+          f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
+          def emit(mark,values):print(mark,json.dumps(values,ensure_ascii=False,default=str),flush=True)
+          sections=ordered_bs_sections(f)
+          for sec in ('current_assets','noncurrent_assets'):
+              h=_legacy_bs_top_rows(sections.get(sec),sec)
+              emit('TRACE_BS',dict(section=sec,complete=h is not None,rows=[(v.get('account_nm'),_bs_pair(v),v.get('account_id')) for v in sections.get(sec,{}).get('rows',[])]))
+          url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
+          with urllib.request.urlopen(url,timeout=90) as u:body=u.read(32*1024*1024+1)
+          traces=[]
+          def trace(frame,event,arg):
+              name=frame.f_code.co_name
+              if event=='call' and name in ('same_contract_guarantee_deposit','confirm_asset_buckets'):
+                  return trace
+              if name=='same_contract_guarantee_deposit' and event=='return':
+                  q=frame.f_locals
+                  def note(v):
+                      return [(x[0].get('table_index'),*x[1:]) for x in v]
+                  traces.append(dict(stage=name,line=frame.f_lineno,file=q.get('filename'),
+                      cfs=note(q.get('cfs',[])),ofs=note(q.get('ofs',[])),cur=[(v.get('account_nm'),_bs_pair(v)) for v in q.get('cur',[])],non=[(v.get('account_nm'),_bs_pair(v)) for v in q.get('non',[])],cash_count=len(q.get('cash',[])),last_context=q.get('context')))
+              if name=='confirm_asset_buckets' and event=='return':
+                  q=frame.f_locals
+                  proofs=q.get('asset_bucket_proofs',{})
+                  traces.append(dict(stage=name,line=frame.f_lineno,proofs=[(p[0]["account_nm"],p[1],p[2]) for pp in proofs.values() for p in pp],final_proof=q.get('proof')))
+              return None
+          out=io.StringIO()
+          with contextlib.redirect_stdout(out):
+              sys.settrace(trace)
+              try:result=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
+              finally:sys.settrace(None)
+          emit('TRACE_PROOF',traces)
+          emit('TRACE_RESULT',[v for v in result if v['kind']=='eligible_short_financial_assets'])
+          for line in out.getvalue().splitlines():
+              if line.startswith('STAGE2_EV_CANDIDATE_CONFLICT '):print(line)
           PY
