@@ -1,4 +1,4 @@
-name: DART 2015 remaining 17 pre-annual shareholder and audit submissions v26 (read only)
+name: DART 2015 v26 original management table identity and pre-annual audit follow-up (read only)
 on:
   push:
     branches:
@@ -50,7 +50,7 @@ jobs:
               a=json.loads(get('list.json',corp_code=corp,bgn_de='20160101',end_de=cutoff[:8],page_count=100,last_reprt_at='N'))
               pattern=r'감사보고서제출|감사보고서.*\(2015\.12\)' if period=='audit' else r'주주총회소집공고'
               if a.get('status')!='000':return [],a.get('status')
-              return [x for x in a.get('list',[]) if re.search(pattern,x.get('report_nm','')) and x['rcept_no']<cutoff and not re.search(r'기재정정|첨부정정',x.get('report_nm',''))],a.get('status')
+              return [x for x in a.get('list',[]) if re.search(pattern,x.get('report_nm','')) and x['rcept_no']<cutoff and not re.search(r'기재정정|첨부정정|자회사의 주요경영사항',x.get('report_nm',''))],a.get('status')
           asset_targets={
           '001440':r'단기금융자산|기타금융자산|정기예적금|정기예금|기타유동자산',
           '003960':r'단기금융상품|기타유동금융자산|금융기관예치금|정기예금|기타금융자산|기타유동자산',
@@ -75,6 +75,7 @@ jobs:
           def scan(code,year,receipt,scope):
               body=get('document.xml',rcept_no=receipt)
               items=[]
+              detail=r'정기예|정기적|예입처|예치금|금전신탁|자사주펀드|스마트누리|이행보증|알키미|매각예정부채|최소리스료|금융리스|회생채무|장기연불|장기미지급금'
               class P(TableParser):
                   def __init__(self): super().__init__();self.paras=[]
                   def handle_endtag(self,t):
@@ -93,7 +94,6 @@ jobs:
                       sec=normalized(t['section_label'])
                       labels=' '.join(' '.join(r[:2]) for r in rows)
                       # Prioritize specific instrument names and exact balances rather than generic risk narrative.
-                      detail=r'정기예|정기적|예입처|예치금|금전신탁|자사주펀드|스마트누리|이행보증|알키미|매각예정부채|최소리스료|금융리스|회생채무|장기연불|장기미지급금'
                       score=10*bool(re.search(detail,labels))+min(16,len(re.findall(targets[code],labels))*3)+4*bool(re.search('주석',t['document_scope_evidence'] or ''))
                       score+=5*bool(re.search(r'당기말|전기말|201[456]\.12\.31|201[456]년12월31일',txt[:450]))
                       if re.search('유동자산',labels) and re.search('비유동자산',labels) and re.search('자산총계',labels):score+=40
@@ -117,7 +117,7 @@ jobs:
                   reports,status=listing(corp,year,original)
                   if not reports:return dict(code=code,year=year,error='report_missing',status=status)
                   # initial annual report rather than later amendment; record alternatives for provenance
-                  report=min(reports,key=lambda x:x['rcept_no'])
+                  report=min(reports,key=lambda x:(not x['report_nm'].startswith('연결감사보고서'),x['rcept_no']))
                   result=scan(code,year,report['rcept_no'],scope)
                   result['report_name']=report['report_nm']
                   result['alternatives']=[(r['rcept_no'],r['report_nm']) for r in reports]
@@ -126,7 +126,7 @@ jobs:
           with zipfile.ZipFile(io.BytesIO(get('corpCode.xml'))) as z:
               root=ET.fromstring(z.read(z.namelist()[0]))
           corps={x.findtext('stock_code','').strip():x.findtext('corp_code') for x in root.findall('list')}
-          jobs=[(code,year,corps.get(code)) for code in meta for year in ('notice','audit')]
+          jobs=[(code,year,corps.get(code)) for code in ('001520','034310','038680') for year in ('notice','audit')]
           print('PREANNUAL_START '+json.dumps(dict(jobs=len(jobs),mapped=sum(code in corps for code in meta))),flush=True)
           with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
               futures=[ex.submit(safe,j) for j in jobs]
@@ -134,4 +134,27 @@ jobs:
                   result=f.result()
                   print('PREANNUAL_DIAG '+json.dumps(result,ensure_ascii=False,separators=(',',':')),flush=True)
           print('PREANNUAL_DONE',flush=True)
+          # Full original source around management report, with structural events and explicit scope.
+          for code in ('003960','053700','089030','019210','038680','080580'):
+              scope,receipt=meta[code]
+              body=get('document.xml',rcept_no=receipt)
+              for file,raw in original_zip_texts(body):
+                  class Trace(TableParser):
+                      def __init__(self):super().__init__();self.events=[]
+                      def handle_endtag(self,t):
+                          if t.lower() in ('p','title','subtitle') and self._paragraph is not None:
+                              x=normalized(' '.join(self._paragraph))
+                              if x:self.events.append((len(self.tables),t,x[:900]))
+                          super().handle_endtag(t)
+                  p=Trace();p.feed(raw)
+                  targets={'003960':[98,124,465], '053700':[39,270], '089030':[163,165], '019210':[579,580], '038680':[76,148,156], '080580':[59,220]}[code]
+                  chosen=[]
+                  for t in p.tables:
+                      i=t['table_index']
+                      rr=[[normalized(c['text']) for c in r] for r in t['rows']]
+                      h=' '.join(' '.join(r) for r in rr)
+                      special=code=='003960' and bool(re.search(r'5,093,188|5,082,054|11,134,000|유동성매도가능금융자산',h))
+                      if i not in targets and not special:continue
+                      chosen.append(dict(table=i,scope=t['document_scope'],heading=t['document_scope_evidence'],unit=table_unit_evidence(t),section=t['section_label'],local=t['local_unit_context'],context=t['context'],previous_unit=t.get('previous_table_unit_hint'),rows=rr,events=[x for x in p.events if i-3<=x[0]<=i+1][-20:]))
+                  if chosen:print('MANAGEMENT_DIAG '+json.dumps(dict(code=code,file=file,items=chosen),ensure_ascii=False,separators=(',',':')),flush=True)
           PY
