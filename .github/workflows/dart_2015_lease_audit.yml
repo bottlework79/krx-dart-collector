@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 6fd5125a691cd461612e6cba5f152f084934f4d0
+          ref: fd16cfee8ef060074e56386a8db011312fd5b239
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
