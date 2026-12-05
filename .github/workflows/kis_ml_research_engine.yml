@@ -34,7 +34,9 @@ jobs:
           persist-credentials: false
           path: source
           sparse-checkout: |
-            analysis/ml/kis_ml_research_engine.py
+            analysis/ml/
+            collectors/price/
+            validation/ml/test_kis_full_universe_v2_samples.py
             docs/kis_ml_engine_plan.json
             data/ml/kis_chatgpt_bridge_v1/direct_experiments/20261123T11_chatgpt_python_artifact_22models_summary.json
           sparse-checkout-cone-mode: false
@@ -98,9 +100,16 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install pinned comparison dependencies
-        run: python -m pip install numpy==2.4.6 pandas==3.1.1 pyarrow==26.0.1 scikit-learn==1.9.1 scipy==1.17.1 joblib==1.6.0 xgboost==3.2.0 lightgbm==4.7.0 catboost==1.2.10
+        run: python -m pip install numpy==2.4.6 pandas==3.1.1 pyarrow==26.0.1 scikit-learn==1.9.1 scipy==1.17.1 joblib==1.6.0 xgboost==3.2.0 lightgbm==4.7.0 catboost==1.2.10 requests cryptography
       - name: Test chronology, seal, result ledger and task resume before learning
         run: python source/analysis/ml/kis_ml_research_engine.py selftest
+      - name: Verify existing lagged investor feature regression
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest validation.ml.test_kis_full_universe_v2_samples.FlowFeatureTests > "$RUNNER_TEMP/flow-feature-tests.log" 2>&1 || { echo 'FLOW_FEATURE_REGRESSION_FAILED'; exit 1; }
+          echo 'FLOW_FEATURE_REGRESSION_PASSED'
       - name: Check whether a pinned investor input audit is requested
         id: flow_audit
         shell: bash
