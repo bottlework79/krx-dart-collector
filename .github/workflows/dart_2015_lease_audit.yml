@@ -1,4 +1,4 @@
-name: DART v31 actual disclosure date and attachment-title provenance audit (read only)
+name: DART v32 first versus stored original evidence audit (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: f6103e15407a0c20a014ed2204a0c540b6f8ae13
+          ref: 97eb9b3c8168ddfb11dc252a9eaa137dee260cb6
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -25,7 +25,7 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Retry 12 listing metadata cases with actual rcept_dt and attachment awareness
+      - name: Compare 31 original pairs with unchanged API anchors
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -37,8 +37,7 @@ jobs:
           from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
           from collectors.dart.collect_original_evidence import receipt_of
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          selected=json.loads("[{\"code\":\"005070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20180817000160\",\"profile\":[\"current_assets:기타유동자산\"]},{\"code\":\"009070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003704\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"009460\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002988\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:매도가능금융자산\"]},{\"code\":\"012170\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20171228000007\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"current_liabilities:유동성금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"034220\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001596\",\"profile\":[\"current_liabilities:금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"035510\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003618\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:비유동충당부채\",\"noncurrent_liabilities:장기매입채무및기타비유동채무\"]},{\"code\":\"036930\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002387\",\"profile\":[\"noncurrent_liabilities:기타부채\"]},{\"code\":\"051380\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002578\",\"profile\":[\"current_liabilities:기타유동채무\",\"noncurrent_liabilities:기타비유동채무\"]},{\"code\":\"053700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002758\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:만기보유금융자산\"]},{\"code\":\"074610\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160510002229\",\"profile\":[\"current_assets:기타채권\"]},{\"code\":\"079000\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160324000065\",\"profile\":[\"current_assets:기타유동금융자산(주석2,15)\",\"current_assets:단기금융자산(주석2,6,7,8,9,11,19)\"]},{\"code\":\"089790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160512000794\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:선급공사원가\"]}]")
-          assert len(selected)==12 and len({x['code'] for x in selected})==12
+          selected=[["002700","20160330001987","20160516002381"],["003960","20160330002780","20160516002483"],["004370","20160329000746","20160516002521"],["005070","20160329000645","20180817000160"],["006400","20160330003686","20160630000416"],["007980","20160330002422","20160516001774"],["008600","20160330001969","20160330003617"],["012170","20160330003884","20171228000007"],["012450","20160330003473","20160516002683"],["013520","20160330001649","20160516001697"],["014190","20160330000801","20161115000092"],["014470","20160330003334","20160513004949"],["014710","20160330003340","20160516002619"],["019210","20160330004132","20160516001815"],["032350","20160330002846","20160527000340"],["034220","20160330003916","20160516001596"],["035000","20160330003279","20160531000113"],["036540","20160330003414","20160516002573"],["042940","20160330004191","20160531001942"],["046210","20160330000906","20160512000578"],["046970","20160330003764","20160530000636"],["047920","20160330000362","20160516001937"],["048870","20160330004591","20160331001202"],["049480","20160330002388","20160517000058"],["054300","20160330001766","20160516002709"],["058470","20160330000980","20160513000937"],["071670","20160330000540","20160516002713"],["074610","20160329000457","20160510002229"],["089030","20160330004526","20160516000925"],["089790","20160330001910","20160512000794"],["112610","20160330003605","20160525000400"]]
           def fetch(endpoint,args,json_response=False):
               url='https://opendart.fss.or.kr/api/'+endpoint+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**args))
               for attempt in range(2):
@@ -48,40 +47,38 @@ jobs:
                   except Exception:
                       if attempt:raise
                       time.sleep(1)
-          def title(s):return re.sub(r'\s+','',s or '')
-          def review(x):
-              c=x['code']
+          def fingerprint(body,scope):
+              import hashlib
+              counts=collections.Counter()
+              for filename,raw in original_zip_texts(body):
+                  p=TableParser();p.feed(raw)
+                  for t in p.tables:
+                      if t.get('nested') or t.get('document_scope')!=scope:continue
+                      rows=tuple(tuple((normalized(c['text']),c.get('rowspan','1'),c.get('colspan','1')) for c in row) for row in t['rows'])
+                      if not any(parse_amount(c['text']) is not None for row in t['rows'] for c in row):continue
+                      unit=table_unit_evidence(t)
+                      key=(rows,unit.get('unit'),unit.get('strategy'),normalized(t.get('section_label','')))
+                      counts[hashlib.sha256(repr(key).encode()).hexdigest()]+=1
+              return counts
+          def review(pair):
+              c,first,stored=pair
               try:
+                  from collectors.financial.collect_inputs import original_ev_balance_inputs
                   r=db[(c,2015,'annual')]
-                  assert r['scope']==x['scope'] and r['source_receipt']==x['receipt'],'db scope/receipt mismatch'
+                  assert r['source_receipt']==stored
                   f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-                  stored=receipt_of(f)
-                  assert stored==x['receipt'] and re.fullmatch(r'\d{14}',stored or ''),('receipt_of',stored,x['receipt'])
-                  corps={str(row.get('corp_code')).strip() for row in f['rows'] if row.get('corp_code')}
-                  assert len(corps)==1 and re.fullmatch(r'\d{8}',next(iter(corps))),('corp metadata',sorted(corps))
-                  corp=next(iter(corps));rows=[]
-                  for page in range(1,16):
-                      data=fetch('list.json',dict(corp_code=corp,bgn_de='20150101',end_de=(datetime.datetime.strptime(stored[:8],'%Y%m%d')+datetime.timedelta(days=7)).strftime('%Y%m%d'),last_reprt_at='N',page_count=100,page_no=page),True)
-                      assert data.get('status')=='000',data.get('status')
-                      for row in data['list']:
-                          assert row.get('corp_code')==corp and re.fullmatch(r'\d{14}',row.get('rcept_no','')) and re.fullmatch(r'\d{8}',row.get('rcept_dt','')),('list row',row.get('corp_code'),row.get('rcept_no'),row.get('rcept_dt'))
-                          rows.append(row)
-                      if page>=int(data['total_page']):break
-                  else:raise ValueError('pagination limit')
-                  actual=[v for v in rows if v['rcept_no']==stored]
-                  assert len(actual)==1,('stored title missing',stored,[(v['rcept_no'],v['report_nm']) for v in rows if '사업보고서' in v['report_nm']][:30])
-                  name=title(actual[0]['report_nm'])
-                  m=re.fullmatch(r'(?:\[[^\]]+\])*사업보고서\((2015\.\d{2})\)',name)
-                  assert m,name
-                  base='사업보고서('+m.group(1)+')'
-                  entries=sorted((v for v in rows if re.fullmatch(r'(?:\[[^\]]+\])*'+re.escape(base),title(v['report_nm'])) and (v['rcept_dt'],v['rcept_no'])<=(actual[0]['rcept_dt'],stored)),key=lambda v:(v['rcept_dt'],v['rcept_no']))
-                  assert entries,('annual missing',base)
-                  earliest=entries[0]
-                  first=earliest['rcept_no'];first_name=title(earliest['report_nm'])
-                  status='first' if stored==first and first_name==base else ('earliest_available_attachment' if stored==first else ('later' if first_name==base else 'later_earliest_attachment'))
-                  return dict(code=c,field=x['field'],scope=r['scope'],stored=stored,stored_date=actual[0]['rcept_dt'],stored_title=actual[0]['report_nm'],first=first,first_date=earliest['rcept_dt'],first_title=earliest['report_nm'],status=status,annuals=[(v['rcept_no'],v['rcept_dt'],v['report_nm']) for v in entries])
+                  assert receipt_of(f)==stored
+                  a=fetch('document.xml',dict(rcept_no=first))
+                  b=fetch('document.xml',dict(rcept_no=stored))
+                  fa=fingerprint(a,r['scope']);fb=fingerprint(b,r['scope'])
+                  def run(body,receipt):
+                      facts=original_ev_balance_inputs(body,f,lease_receipt=receipt)
+                      return sorted((x.get('kind'),x.get('amount_krw'),x.get('source_strategy')) for x in facts if x.get('status')=='verified' and x.get('kind') in ('borrowings','eligible_short_financial_assets','lease_liabilities'))
+                  va=run(a,first);vb=run(b,stored)
+                  return dict(code=c,scope=r['scope'],first=first,stored=stored,first_tables=sum(fa.values()),stored_tables=sum(fb.values()),first_only=sum((fa-fb).values()),stored_only=sum((fb-fa).values()),first_facts=va,stored_facts=vb,status='same_candidates' if va==vb else 'different_candidates')
               except Exception as e:return dict(code=c,status='error',error=type(e).__name__,message=str(e)[:180])
-          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:results=list(pool.map(review,selected))
-          for v in results:print('V31_RECEIPT '+json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
-          print('V31_RECEIPT_RESULT '+json.dumps(collections.Counter(v['status'] for v in results)),flush=True)
+          # Sequential to avoid shared parser state; no production writes.
+          for pair in sorted(selected,key=lambda x:(x[0] not in ('005070','012170'),x[0])):
+              v=review(pair)
+              print('V32_PAIR '+json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
           PY
