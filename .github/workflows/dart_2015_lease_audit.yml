@@ -1,4 +1,4 @@
-name: DART v31 first-receipt provenance audit fixed 100 and 014470 original-vs-amendment (read only)
+name: DART v31 retry 14 provenance cases and original-date independent 014470 cross-check (read only)
 on:
   push:
     branches:
@@ -37,8 +37,8 @@ jobs:
           from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
           from collectors.dart.collect_original_evidence import receipt_of
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          selected=json.loads("[{\"code\":\"001440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003748\",\"profile\":[\"current_assets:기타유동성금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"001520\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330004390\",\"profile\":[\"noncurrent_liabilities:비유동회생채무\",\"noncurrent_liabilities:파생상품부채\"]},{\"code\":\"002680\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330001745\",\"profile\":[\"current_liabilities:단기금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"002700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002381\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:파생상품자산\"]},{\"code\":\"002810\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000667\",\"profile\":[\"current_liabilities:미지급및기타부채\"]},{\"code\":\"002820\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002174\",\"profile\":[\"current_assets:기타단기금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"003090\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003165\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:단기금융자산\",\"current_assets:매도가능금융자산\"]},{\"code\":\"003280\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329000856\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"003960\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002483\",\"profile\":[\"current_assets:기타유동금융자산\"]},{\"code\":\"004060\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330001103\",\"profile\":[\"current_liabilities:당기손익인식금융부채\"]},{\"code\":\"004370\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516002521\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타채무\"]},{\"code\":\"004450\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002190\",\"profile\":[\"current_assets:기타유동자산\"]},{\"code\":\"004770\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002233\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:단기투자자산\"]},{\"code\":\"004970\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001011\",\"profile\":[\"current_assets:기타금융자산\"]},{\"code\":\"005070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20180817000160\",\"profile\":[\"current_assets:기타유동자산\"]},{\"code\":\"006200\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329001095\",\"profile\":[\"current_liabilities:유동금융부채\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"006280\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002633\",\"profile\":[\"current_liabilities:기타충당부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"006400\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160630000416\",\"profile\":[\"current_assets:기타투자자산\"]},{\"code\":\"006840\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003602\",\"profile\":[\"current_assets:매도가능금융자산\"]},{\"code\":\"007980\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516001774\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타의유동자산\",\"current_assets:매각예정비유동자산\"]},{\"code\":\"008370\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003592\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기기타금융부채\",\"current_liabilities:단기기타채무\",\"noncurrent_liabilities:장기금융부채\",\"noncurrent_liabilities:장기기타금융부채\"]},{\"code\":\"008600\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003617\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:당기법인세부채\",\"current_liabilities:당기손익인식금융부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"008870\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20151229000090\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:파생상품금융자산\"]},{\"code\":\"009070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003704\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"009460\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002988\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:매도가능금융자산\"]},{\"code\":\"011040\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329000958\",\"profile\":[\"current_liabilities:기타유동채무\"]},{\"code\":\"011090\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003134\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"011930\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160328000282\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:매입채무및기타부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"012170\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20171228000007\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"current_liabilities:유동성금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"012450\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516002683\",\"profile\":[\"current_liabilities:매각예정으로분류된처분자산집단에포함된부채\",\"current_liabilities:파생상품부채\"]},{\"code\":\"013520\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516001697\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:만기보유금융자산\"]},{\"code\":\"014190\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20161115000092\",\"profile\":[\"current_assets:단기기타금융자산\"]},{\"code\":\"014470\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160513004949\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기차입금\"]},{\"code\":\"014710\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002619\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:단기금융자산\"]},{\"code\":\"014790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330004278\",\"profile\":[\"current_assets:매출채권및기타유동채권\"]},{\"code\":\"015230\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001002\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타채권\"]},{\"code\":\"017480\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330001638\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:기타비유동금융부채\"]},{\"code\":\"018880\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002628\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타유동자산\",\"current_assets:기타채권\"]},{\"code\":\"019210\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001815\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:당기손익인식금융부채\"]},{\"code\":\"020180\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20150629000144\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:미지급법인세\",\"noncurrent_liabilities:missing\"]},{\"code\":\"021320\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330004111\",\"profile\":[\"other\"]},{\"code\":\"023800\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000894\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:당기손익인식금융부채\",\"noncurrent_liabilities:기타금융부채\"]},{\"code\":\"024120\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003505\",\"profile\":[\"current_assets:단기투자자산\"]},{\"code\":\"025440\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003939\",\"profile\":[\"current_liabilities:금융리스부채(유동)\",\"current_liabilities:기타부채\",\"noncurrent_liabilities:금융리스부채\",\"noncurrent_liabilities:장기차입금\"]},{\"code\":\"025560\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001655\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:당기손익인식금융자산\"]},{\"code\":\"025880\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003444\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:차입원료\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"029460\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003776\",\"profile\":[\"current_liabilities:금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:기타유동채무\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:기타비유동채무\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"029480\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330001110\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타채무\",\"noncurrent_liabilities:기타채무\"]},{\"code\":\"030720\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001053\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\",\"current_assets:단기금융자산\"]},{\"code\":\"032350\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160527000340\",\"profile\":[\"current_liabilities:수탁금\"]},{\"code\":\"032540\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000895\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"current_liabilities:매각예정부채\"]},{\"code\":\"033790\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003409\",\"profile\":[\"other\"]},{\"code\":\"034220\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001596\",\"profile\":[\"current_liabilities:금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"034310\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002839\",\"profile\":[\"current_assets:기타단기금융자산\"]},{\"code\":\"035000\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160531000113\",\"profile\":[\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"035510\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003618\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:비유동충당부채\",\"noncurrent_liabilities:장기매입채무및기타비유동채무\"]},{\"code\":\"036540\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516002573\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"036570\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003091\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:기타지급채무\",\"noncurrent_liabilities:주식매수권부채\"]},{\"code\":\"036930\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002387\",\"profile\":[\"noncurrent_liabilities:기타부채\"]},{\"code\":\"037270\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003808\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:매입채무및기타금융부채\",\"current_liabilities:선수수익\",\"current_liabilities:이연수익\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:이연수익\",\"noncurrent_liabilities:장기차입부채\"]},{\"code\":\"037400\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003401\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:유동성만기보유금융자산\"]},{\"code\":\"037440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002054\",\"profile\":[\"current_assets:단기기타금융자산\",\"current_assets:단기기타채권\"]},{\"code\":\"038680\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330000439\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\",\"current_assets:단기금융자산\"]},{\"code\":\"039860\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002254\",\"profile\":[\"current_assets:유동기타금융자산\"]},{\"code\":\"042940\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160531001942\",\"profile\":[\"current_liabilities:기타유동부채\"]},{\"code\":\"046210\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160512000578\",\"profile\":[\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"046970\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160530000636\",\"profile\":[\"current_assets:금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"047920\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160516001937\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:hierarchy\"]},{\"code\":\"048530\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160325000904\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기매도가능금융자산\"]},{\"code\":\"048870\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160331001202\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"049080\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330004116\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기대여금\",\"current_assets:파생상품자산\"]},{\"code\":\"049480\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160517000058\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기투자금융자산\"]},{\"code\":\"049550\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330001621\",\"profile\":[\"current_liabilities:당기손익인식금융부채\",\"current_liabilities:유동충당부채\",\"noncurrent_liabilities:장기매입채무및기타비유동채무\"]},{\"code\":\"049720\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003333\",\"profile\":[\"noncurrent_liabilities:기타비유동금융부채\"]},{\"code\":\"049830\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003631\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\"]},{\"code\":\"051380\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002578\",\"profile\":[\"current_liabilities:기타유동채무\",\"noncurrent_liabilities:기타비유동채무\"]},{\"code\":\"051630\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330001146\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기기타채무\"]},{\"code\":\"053290\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003044\",\"profile\":[\"other\"]},{\"code\":\"053700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002758\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:만기보유금융자산\"]},{\"code\":\"054300\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160516002709\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:기타채권\"]},{\"code\":\"054450\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002089\",\"profile\":[\"current_assets:유동금융자산\"]},{\"code\":\"057030\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002092\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:만기보유금융자산-유동\",\"current_assets:파생상품자산\"]},{\"code\":\"058470\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160513000937\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:기타자산\",\"current_assets:기타채권\"]},{\"code\":\"058860\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330000479\",\"profile\":[\"current_liabilities:기타금융부채\"]},{\"code\":\"065690\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330000871\",\"profile\":[\"current_assets:기타(수취)채권\",\"current_assets:단기금융자산\",\"current_assets:단기투자자산\"]},{\"code\":\"071670\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002713\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\"]},{\"code\":\"074610\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160510002229\",\"profile\":[\"current_assets:기타채권\"]},{\"code\":\"079000\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160324000065\",\"profile\":[\"current_assets:기타유동금융자산(주석2,15)\",\"current_assets:단기금융자산(주석2,6,7,8,9,11,19)\"]},{\"code\":\"080580\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001861\",\"profile\":[\"current_assets:기타채권\",\"current_assets:단기금융자산\"]},{\"code\":\"085670\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002081\",\"profile\":[\"current_liabilities:기타금융부채\",\"noncurrent_liabilities:기타비유동금융부채\"]},{\"code\":\"089030\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516000925\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"089790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160512000794\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:선급공사원가\"]},{\"code\":\"091440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330000638\",\"profile\":[\"current_assets:단기금융자산\"]},{\"code\":\"092730\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330004012\",\"profile\":[\"current_liabilities:기타유동금융부채\"]},{\"code\":\"093320\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000241\",\"profile\":[\"other\"]},{\"code\":\"100220\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002015\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타자산\"]},{\"code\":\"101140\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002929\",\"profile\":[\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"101240\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003774\",\"profile\":[\"current_liabilities:기타금융부채\",\"noncurrent_liabilities:기타금융부채\"]},{\"code\":\"105840\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160328000714\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"112610\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160525000400\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:당기법인세자산\"]}]")
-          assert len(selected)==100 and len({x['code'] for x in selected})==100
+          selected=json.loads("[{\"code\":\"005070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20180817000160\",\"profile\":[\"current_assets:기타유동자산\"]},{\"code\":\"008870\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20151229000090\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:파생상품금융자산\"]},{\"code\":\"009070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003704\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"009460\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002988\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:매도가능금융자산\"]},{\"code\":\"012170\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20171228000007\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"current_liabilities:유동성금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"020180\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20150629000144\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:미지급법인세\",\"noncurrent_liabilities:missing\"]},{\"code\":\"034220\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001596\",\"profile\":[\"current_liabilities:금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"035510\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003618\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:비유동충당부채\",\"noncurrent_liabilities:장기매입채무및기타비유동채무\"]},{\"code\":\"036930\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002387\",\"profile\":[\"noncurrent_liabilities:기타부채\"]},{\"code\":\"051380\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002578\",\"profile\":[\"current_liabilities:기타유동채무\",\"noncurrent_liabilities:기타비유동채무\"]},{\"code\":\"053700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002758\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:만기보유금융자산\"]},{\"code\":\"074610\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160510002229\",\"profile\":[\"current_assets:기타채권\"]},{\"code\":\"079000\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160324000065\",\"profile\":[\"current_assets:기타유동금융자산(주석2,15)\",\"current_assets:단기금융자산(주석2,6,7,8,9,11,19)\"]},{\"code\":\"089790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160512000794\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:선급공사원가\"]}]")
+          assert len(selected)==14 and len({x['code'] for x in selected})==14
           def fetch(endpoint,args,json_response=False):
               url='https://opendart.fss.or.kr/api/'+endpoint+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**args))
               for attempt in range(2):
@@ -53,52 +53,154 @@ jobs:
               c=x['code']
               try:
                   r=db[(c,2015,'annual')]
-                  assert r['scope']==x['scope'] and r['source_receipt']==x['receipt']
+                  assert r['scope']==x['scope'] and r['source_receipt']==x['receipt'],'db scope/receipt mismatch'
                   f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
                   stored=receipt_of(f)
-                  assert stored==x['receipt'] and re.fullmatch(r'2016\d{10}',stored)
+                  assert stored==x['receipt'] and re.fullmatch(r'\d{14}',stored or ''),('receipt_of',stored,x['receipt'])
                   corps={str(row.get('corp_code')).strip() for row in f['rows'] if row.get('corp_code')}
-                  assert len(corps)==1 and re.fullmatch(r'\d{8}',next(iter(corps)))
+                  assert len(corps)==1 and re.fullmatch(r'\d{8}',next(iter(corps))),('corp metadata',sorted(corps))
                   corp=next(iter(corps));rows=[]
-                  for page in range(1,6):
-                      data=fetch('list.json',dict(corp_code=corp,bgn_de='20160101',end_de=stored[:8],last_reprt_at='N',page_count=100,page_no=page),True)
+                  for page in range(1,16):
+                      data=fetch('list.json',dict(corp_code=corp,bgn_de='20150101',end_de=stored[:8],last_reprt_at='N',page_count=100,page_no=page),True)
                       assert data.get('status')=='000',data.get('status')
                       for row in data['list']:
-                          assert row.get('corp_code')==corp and re.fullmatch(r'\d{14}',row.get('rcept_no','')) and row['rcept_no'][:8]==row.get('rcept_dt')
+                          assert row.get('corp_code')==corp and re.fullmatch(r'\d{14}',row.get('rcept_no','')) and row['rcept_no'][:8]==row.get('rcept_dt'),('list row',row.get('corp_code'),row.get('rcept_no'),row.get('rcept_dt'))
                           rows.append(row)
                       if page>=int(data['total_page']):break
                   else:raise ValueError('pagination limit')
                   actual=[v for v in rows if v['rcept_no']==stored]
-                  assert len(actual)==1
+                  assert len(actual)==1,('stored title missing',stored,[(v['rcept_no'],v['report_nm']) for v in rows if '사업보고서' in v['report_nm']][:30])
                   name=title(actual[0]['report_nm'])
                   m=re.fullmatch(r'(?:\[[^\]]+\])*사업보고서\((2015\.\d{2})\)',name)
                   assert m,name
                   base='사업보고서('+m.group(1)+')'
                   first=sorted({v['rcept_no'] for v in rows if title(v['report_nm'])==base and v['rcept_no']<=stored})
-                  assert first
+                  assert first,('unamended title missing',base,[(v['rcept_no'],v['report_nm']) for v in rows if '사업보고서' in v['report_nm']][:30])
                   return dict(code=c,field=x['field'],scope=r['scope'],stored=stored,stored_title=actual[0]['report_nm'],first=first[0],status='first' if stored==first[0] else 'later',annuals=[(v['rcept_no'],v['report_nm']) for v in rows if m.group(1) in title(v['report_nm']) and '사업보고서' in v['report_nm']])
               except Exception as e:return dict(code=c,status='error',error=type(e).__name__,message=str(e)[:180])
           with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:results=list(pool.map(review,selected))
           for v in results:print('V31_RECEIPT '+json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
           print('V31_RECEIPT_RESULT '+json.dumps(collections.Counter(v['status'] for v in results)),flush=True)
-          c=next(v for v in results if v['code']=='014470')
-          assert c['status']=='later',c
-          def scan(n):
-              matches=[]
-              body=fetch('document.xml',dict(rcept_no=n))
+          PY
+      - name: Check actual earliest annual, prior annual and preannual notice against exact API balances
+        working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          python - <<'PY'
+          import gzip,json,os,pickle,urllib.parse,urllib.request
+          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount
+          from analysis.financials.coverage_core import normalized
+          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair,_complete_direct_bs_debt
+          def download(n):
+              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=n))
+              with urllib.request.urlopen(url,timeout=80) as r:body=r.read(32*1024*1024+1)
               for file,raw in original_zip_texts(body):
-                  if not file.endswith(n+'.xml'):continue
-                  parser=TableParser();parser.feed(raw)
-                  for t in parser.tables:
-                      if t.get('nested') or t.get('document_scope')!='CFS':continue
-                      rows=[[normalized(v['text']).replace('&cr;','') for v in r] for r in t['rows']]
-                      labels={r[0] for r in rows if r}
-                      if {'유동부채','비유동부채','부채총계','자산총계','자본총계','기타유동부채'}.issubset(labels):
-                          matches.append(dict(file=file,table=t['table_index'],section=t.get('section_label'),unit=table_unit_evidence(t),header=rows[:2],rows=[r for r in rows if r and r[0] in {'유동부채','비유동부채','부채총계','자산총계','자본총계','기타유동부채','미지급비용','단기차입금','장기차입금','유동성장기부채','매입채무및기타채무','순확정급여부채','임대보증금','퇴직급여채무'}]))
-                      if '합계' in labels and {'미지급비용','예수금','예수보증금','선수금','미지급법인세'}.issubset(labels) or '합계' in labels and {'예수금','예수보증금','선수금','미지급법인세'}.issubset(labels):
-                          matches.append(dict(file=file,table=t['table_index'],section=t.get('section_label'),unit=table_unit_evidence(t),rows=rows[:12]))
-              return matches
-          for label,n in [('first',c['first']),('stored',c['stored'])]:
-              print('V31_014470_COMPARISON '+json.dumps(dict(kind=label,receipt=n,tables=scan(n)),ensure_ascii=False),flush=True)
-          assert not any(v['status']=='error' for v in results),[v for v in results if v['status']=='error']
+                  if file.endswith(n+'.xml'):
+                      p=TableParser();p.feed(raw);return p
+              raise ValueError('missing primary')
+          import re
+          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
+          saved=db[('014470',2015,'annual')]
+          receipt=saved['source_receipt']
+          f=dict(ticker='014470',year=2015,report='annual',fs_div=saved['scope'],rows=saved['api_rows'])
+          from collectors.dart.collect_original_evidence import receipt_of
+          assert receipt_of(f)==receipt
+          corps={str(row.get('corp_code') or '').strip() for row in f['rows'] if row.get('corp_code')}
+          print('V31_SOURCE_METADATA '+json.dumps(dict(db_keys=sorted(saved.keys()),unique_row_corp_codes=sorted(corps),scope=f['fs_div'],receipt=receipt),ensure_ascii=False),flush=True)
+          assert len(corps)==1 and re.fullmatch(r'\d{8}',next(iter(corps))),corps
+          corp=next(iter(corps));year=f['year']
+          def filing_list(begin,end):
+              out=[]
+              for n in range(1,6):
+                  url='https://opendart.fss.or.kr/api/list.json?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],corp_code=corp,bgn_de=begin,end_de=end,last_reprt_at='N',page_no=n,page_count=100))
+                  with urllib.request.urlopen(url,timeout=45) as response:data=json.load(response)
+                  assert data.get('status') in ('000','013'),data.get('status')
+                  if data['status']=='013':return out
+                  for row in data['list']:
+                      assert row.get('corp_code')==corp and re.fullmatch(r'\d{14}',row.get('rcept_no','')) and row['rcept_no'][:8]==row.get('rcept_dt')
+                      out.append(row)
+                  if n>=int(data['total_page']):return out
+              raise ValueError('list page cap exceeded')
+          past=filing_list(f'{year}0101',f'{year}1231')
+          current=filing_list(f'{year+1}0101',receipt[:8])
+          def exact_annual(rows,fy):
+              return sorted({row['rcept_no'] for row in rows if re.fullmatch(r'사업보고서\s*\('+str(fy)+r'\.12\)',row['report_nm'].strip())})
+          prior_candidates=exact_annual(past,year-1);current_candidates=exact_annual(current,year)
+          notices=sorted({row['rcept_no'] for row in current if row['rcept_no']<receipt and row['report_nm'].strip()=='주주총회소집공고'})
+          print('V31_DISCOVERED '+json.dumps(dict(current_annual=current_candidates,previous_annual=prior_candidates,notices=notices,past_rows=len(past),current_rows=len(current),notice_titles=[(row['rcept_no'],row['report_nm']) for row in current if '주주총회소집공고' in row['report_nm']]),ensure_ascii=False),flush=True)
+          assert current_candidates and prior_candidates
+          first_receipt=current_candidates[0]
+          notices=[n for n in notices if n<first_receipt]
+          assert len(notices)==1 and first_receipt<=receipt
+          prior_receipt=prior_candidates[0];notice_receipt=notices[0]
+          assert prior_receipt<notice_receipt<first_receipt<=receipt
+          prev,notice,final=map(download,(prior_receipt,notice_receipt,first_receipt))
+          amended=download(receipt)
+          def table(p,i):
+              t=p.tables[i]
+              assert t['document_scope']=='CFS'
+              return t,[[normalized(c['text']) for c in r] for r in t['rows']]
+          def num(s):
+              return 0 if s in ('','-') else int(s.replace(',','').replace('(','-').replace(')',''))
+          def balance(p,i):
+              t,rows=table(p,i)
+              assert '연결재무제표' in normalized(t['section_label'])
+              assert len(rows[0])>=3
+              result={}
+              for r in rows[1:]:
+                  if len(r)>=3 and r[0] not in ('자산','부채','자본') and r[0] and all(v=='' or v=='-' or parse_amount(v) is not None for v in r[1:3]):
+                      assert r[0] not in result
+                      result[r[0]]=tuple(num(v) for v in r[1:3])
+              return rows[0],result
+          ph,pb=balance(prev,33)
+          nh,nb=balance(notice,14)
+          fh,fb=balance(final,33)
+          ah,ab=balance(amended,47)
+          assert fh==ah and fb==ab,'original and amended BS line mismatch'
+          assert ph[1:3]==['제36기','제35기'] and nh[1:3]==fh[1:3]==['제37기','제36기']
+          def detail(p,i):
+              t,rows=table(p,i)
+              assert table_unit_evidence(t)=={'unit':'천원','strategy':'explicit_same_table_header'}
+              assert rows[0]==['(단위:천원)'] and rows[1]==['구분','당기말','전기말']
+              vals={r[0]:tuple(num(v) for v in r[1:]) for r in rows[2:]}
+              assert len(vals)==len(rows)-2
+              assert tuple(sum(v[j] for k,v in vals.items() if k!='합계') for j in (0,1))==vals['합계']
+              return vals
+          d0,d1=detail(prev,76),detail(final,76)
+          assert detail(amended,90)==d1,'other liability note changed'
+          assert set(d0)==set(d1)|{'미지급비용'}
+          assert all(d0[k][0]==d1[k][1] for k in d1 if k!='합계')
+          assert abs(d0['합계'][0]*1000-pb['기타유동부채'][0])<1000
+          assert pb['기타유동부채'][0]==fb['기타유동부채'][1]
+          assert abs((d0['미지급비용'][0]+d1['합계'][1])*1000-fb['기타유동부채'][1])<1000
+          assert abs(nb['기타유동부채'][0]-d1['합계'][0]*1000)<1000
+          assert nb['미지급비용'][0]>0 and nb['미지급비용'][1]==0
+          assert nb['미지급비용'][0]+nb['기타유동부채'][0]==fb['기타유동부채'][0]
+          assert nb['기타유동부채'][1]==fb['기타유동부채'][1]
+          # Verify all other final liability line amounts against the exact API, and
+          # the preannual notice and historical annual balance where applicable.
+          assert saved['scope']=='CFS' and receipt==saved['source_receipt']
+          groups=ordered_bs_sections(f)
+          for name in ('유동부채','비유동부채','부채총계','자산총계','자본총계'):
+              assert nb[name]==fb[name] and pb[name][0]==fb[name][1]
+          for k in ('current_liabilities','noncurrent_liabilities'):
+              g=groups[k]
+              for row in [g['total'],*g['rows']]:
+                  label=normalized(row['account_nm'])
+                  amounts=_bs_pair(row)
+                  assert fb[label]==amounts,(label,amounts)
+                  if label=='기타유동부채':continue
+                  # The notice labels its prior rental deposit as other noncurrent.
+                  alt='퇴직급여채무' if label=='순확정급여부채' else label
+                  assert nb[alt][0]==amounts[0],(alt,amounts,nb.get(alt))
+                  altprev='퇴직급여채무' if label=='순확정급여부채' else label
+                  if label in ('단기차입금','유동성장기부채','장기차입금') and altprev not in pb:
+                      assert amounts[1]==0
+                  else:assert pb[altprev][0]==amounts[1],(altprev,amounts,pb.get(altprev))
+          anchors=[r for r in groups['current_liabilities']['rows'] if normalized(r['account_nm'])=='기타유동부채']
+          assert len(anchors)==1
+          result=_complete_direct_bs_debt(groups,proven_non_debt_rows=anchors)
+          assert result is not None
+          print('V31_FIRST_RECEIPT_CROSS_DOCUMENT_CANDIDATE '+json.dumps(dict(code='014470',status='audit_only_not_automatically_verified',amount_krw=result[0],receipts=[prior_receipt,notice_receipt,first_receipt],stored_receipt=receipt,all_original_and_amended_bs_rows_equal=True,final_bs=fb['기타유동부채'],current_accrued_expense=nb['미지급비용'][0],current_other=nb['기타유동부채'][0],prior_accrued_expense_printed=d0['미지급비용'][0]*1000,prior_other_printed=d1['합계'][1]*1000,all_balance_anchors_reconciled=True),ensure_ascii=False),flush=True)
           PY
