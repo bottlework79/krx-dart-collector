@@ -1,4 +1,4 @@
-name: DART v44 reconcile disposal group with audited borrowing inventories (read only)
+name: DART v45 complete expense and funding cross reconciliation (read only)
 on:
   push:
     branches:
@@ -26,59 +26,34 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Reconcile exact liability balances, disclosures and discontinued-operation notes
+      - name: Inspect operating payable, cash-flow, maturity, and complete financing notes
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import concurrent.futures,gzip,json,os,pickle,re,urllib.parse,urllib.request
+          import concurrent.futures,json,os,re,urllib.parse,urllib.request
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
           from analysis.financials.coverage_core import normalized
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair,_complete_direct_bs_debt
-          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))[('032540',2015,'annual')]
-          f=dict(ticker='032540',year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
-          sec=ordered_bs_sections(f)
-          corp=next(r['corp_code'] for r in d['api_rows'] if r.get('corp_code'))
-          def emit(k,o): print(k+' '+json.dumps(o,ensure_ascii=False,separators=(',',':'),default=str),flush=True)
-          for k in ('current_liabilities','noncurrent_liabilities'):
-              emit('V44_ANCHOR',dict(section=k,total=_bs_pair(sec[k]['total']),rows=[(r['account_nm'],r['account_id'],_bs_pair(r)) for r in sec[k]['rows']]))
-          a=[r for r in sec['current_liabilities']['rows'] if normalized(r['account_nm'])=='매각예정부채']
-          emit('V44_COUNTERFACTUAL',dict(unmodified=_complete_direct_bs_debt(sec),conditional_only=_complete_direct_bs_debt(sec,proven_non_debt_rows=a)))
-          def req(ep,args):
-              url='https://opendart.fss.or.kr/api/'+ep+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**args))
-              with urllib.request.urlopen(url,timeout=65) as r:return r.read(32*1024*1024+1)
-          docs=[]
-          for start,end in [('20130101','20130402'),('20140101','20140402'),('20150101','20150402'),('20160101','20160330')]:
-              v=json.loads(req('list.json',dict(corp_code=corp,bgn_de=start,end_de=end,last_reprt_at='N',page_count=100)))
-              docs.extend(v.get('list',[]))
-          selection=[v for v in docs if re.fullmatch(r'사업보고서\s*\(201[2-5]\.12\)',v['report_nm']) or re.fullmatch(r'(주주총회소집공고|감사보고서제출|감사보고서\s*\(201[2-5]\.12\)|연결감사보고서\s*\(201[2-5]\.12\))',v['report_nm'])]
-          emit('V44_LIST',[(v['rcept_no'],v['report_nm']) for v in selection])
-          def scan(v):
-              no=v['rcept_no'];out=[]
-              try:
-                  for fn,raw in original_zip_texts(req('document.xml',dict(rcept_no=no))):
-                      p=TableParser();p.feed(raw)
-                      for t in p.tables:
-                          if t.get('nested') or t.get('document_scope') not in ('CFS',None,''):continue
-                          rr=[[normalized(c['text']).replace('&cr;','') for c in r] for r in t['rows']]
-                          if not rr:continue
-                          ctx=normalized(t.get('section_label') or '')[-180:];local=normalized(t.get('local_unit_context') or '')[-400:]
-                          labels='|'.join(r[0] for r in rr if r)
-                          special=re.search(r'매각예정부채|미지급비용등|중단영업|차입금계|차입금합계|순차입금|금융부채합계|금융부채계|금융부채총계',labels)
-                          inventory=re.search(r'장부금액|장부가액|계약상현금흐름|당기말|전기말|차입처|차입종류|금융부채',repr(rr[:4])) and re.search(r'차입금|차입부채|금융부채|기타지급채무',labels)
-                          principal=re.search(r'유동부채|비유동부채',labels) and re.search(r'매각예정부채',labels)
-                          if not (special or inventory or principal):continue
-                          if len(rr)>35 and not principal:continue
-                          if principal:rr=rr[:4]+[r for r in rr[4:] if r and re.search(r'부채|채무|차입|미지급|매입채무|자본총계|자산총계|현금및현금성자산',r[0])]
-                          key=repr(rr)
-                          if any(x[0]==key for x in out):continue
-                          out.append((key,dict(file=fn,i=t['table_index'],scope=t.get('document_scope'),section=ctx,local=local,unit=table_unit_evidence(t),rows=rr)))
-                  if not out:emit('V44_EMPTY',dict(no=no,title=v['report_nm']))
-                  else:emit('V44_SCAN',dict(no=no,title=v['report_nm'],tables=[x[1] for x in out[:35]]))
-                  return True
-              except Exception as e:emit('V44_ERROR',dict(no=no,title=v['report_nm'],error=str(e)[:140]));return False
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:out=list(ex.map(scan,selection))
-          emit('V44_SUMMARY',dict(attempted=len(out),success=sum(out)))
-          assert len(out)>=4 and sum(out)>=4
+          def scan(no):
+              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=no))
+              with urllib.request.urlopen(url,timeout=60) as r:body=r.read(32*1024*1024+1)
+              hits=[]
+              for fn,raw in original_zip_texts(body):
+                  p=TableParser();p.feed(raw)
+                  for t in p.tables:
+                      if t.get('nested') or t.get('document_scope')!='CFS':continue
+                      rr=[[normalized(c['text']).replace('&cr;','') for c in r] for r in t['rows']]
+                      if not rr:continue
+                      ctx=normalized(t.get('section_label') or '')[-200:];local=normalized(t.get('local_unit_context') or '')[-600:]
+                      labels='|'.join(r[0] for r in rr if r)
+                      if not ('00761' in fn and no=='20160330000895' and (t['table_index'] in range(28,40) or t['table_index'] in range(49,60) or t['table_index'] in range(77,83)) or re.search(r'기타지급채무|기타유동부채|미지급비용등|매각예정부채|차입금\(.*\)|재무활동으로부터의순현금흐름|금융부채|차입금',labels) and (len(rr)<25 or '유동부채' not in labels) and re.search(r'기타지급채무|기타유동부채|미지급비용|금융상품|유동성위험|계약상현금흐름|차입금|중단영업|자본관리',ctx+local+'|'.join(rr[0]))):continue
+                      if len(rr)>35:continue
+                      key=repr(rr)
+                      if any(x['rows']==rr for x in hits):continue
+                      hits.append(dict(file=fn,i=t['table_index'],scope=t.get('document_scope'),scope_evidence=t.get('document_scope_evidence'),section=ctx,local=local,unit=table_unit_evidence(t),rows=rr))
+              print('V45_SCAN '+json.dumps(dict(no=no,tables=hits),ensure_ascii=False,separators=(',',':')),flush=True);return len(hits)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:out=list(ex.map(scan,['20160330000895','20150331000603','20140331000772']))
+          print('V45_SUMMARY '+json.dumps(out),flush=True)
+          assert all(out)
           PY
