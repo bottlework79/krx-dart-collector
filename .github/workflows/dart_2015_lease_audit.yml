@@ -1,4 +1,4 @@
-name: DART v36 legacy CF header candidate and fixed 100 regression (read only)
+name: DART v37 preannual accrued expense bridge and fixed 100 regression (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 05ebaf5b9937e28c18e612855430d6e3cdef9ab9
+          ref: 0dd2a3f0159ed754825e8594f4f5289d67ab9f70
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 7b03d9aebca42c895f8da3dcf5d405e0bf5ff9b1
+          ref: bfebb0d92c1bb03d69ac2d0b3ff9821d3cbfcf7f
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: baseline
           persist-credentials: false
@@ -39,6 +39,50 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
+      - name: Validate 014470 first and stored original with independent earlier filings
+        working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          python - <<'PY'
+          import contextlib,gzip,io,json,os,pickle,urllib.parse,urllib.request,sys,linecache
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
+          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
+          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))[('014470',2015,'annual')]
+          f=dict(ticker='014470',year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
+          stored=d['source_receipt'];assert stored=='20160513004949'
+          def get(n):
+              u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=n))
+              with urllib.request.urlopen(u,timeout=80) as r:return r.read(32*1024*1024+1)
+          result={}
+          for n in (stored,'20160330003334'):
+              body=get(n);last=[]
+              def tracer(frame,event,arg):
+                  if frame.f_code.co_name!="_supplemental_accrual_debt":return None
+                  if event=="line":last[:]=[frame.f_lineno,linecache.getline(frame.f_code.co_filename,frame.f_lineno).strip()]
+                  return tracer
+              logs=io.StringIO()
+              with contextlib.redirect_stdout(logs):
+                  baseline=original_ev_balance_inputs(body,f,lease_receipt=n)
+                  assert not any(v.get('kind')=='borrowings' and v.get('status')=='verified' for v in baseline)
+                  sys.settrace(tracer)
+                  try:values=original_ev_balance_inputs(body,f,lease_receipt=n,supplemental_api_key=os.environ['DART_API_KEY'])
+                  finally:sys.settrace(None)
+              facts=[v for v in values if v.get('status')=='verified' and v.get('kind')=='borrowings']
+              result[n]=[v['amount_krw'] for v in facts]
+              print('V37_PROOF',json.dumps(dict(receipt=n,facts=facts,last_line=last),ensure_ascii=False),flush=True)
+              if not facts:
+                  print('V37_DEBUG',[(l[:180]) for l in logs.getvalue().splitlines() if l.startswith('STAGE2_SUPPLEMENTAL_DEBT_PENDING')],flush=True)
+                  continue
+              assert len(facts)==1 and facts[0]['source_strategy']=='original_preannual_accrual_bridge_complete_debt'
+              p=facts[0]['cross_document_evidence']
+              assert p['first_receipt']=='20160330003334' and p['previous_receipt']=='20150331002261' and p['notice_receipt']=='20160310001121'
+              assert p['first_and_stored_bs_equal'] and p['first_and_stored_note_equal']
+              audit=audited_ev_inputs_from_database({('014470',2015,'annual'):f},'014470',0,balance_sheet_only=True,original_balance_rows=values)
+              assert audit['inputs']['borrowings']==100000000,audit['inputs']['borrowings']
+          assert result=={stored:[100000000],'20160330003334':[100000000]},result
+          PY
+
       - name: Verify first and corrected receipt 048870 before 100 replay
         working-directory: private
         env:
@@ -151,12 +195,15 @@ jobs:
                   with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
                   diaglog=io.StringIO()
                   with contextlib.redirect_stdout(diaglog):
-                      allfacts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]))
+                      allfacts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),supplemental_api_key=os.environ['DART_API_KEY'])
                   out['partial_buckets']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in json.loads(l.split(' ',1)[1]).get('partial_asset_buckets',[])]
                   out['product_blockers']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in json.loads(l.split(' ',1)[1]).get('unclassified_product_balances',[])]
                   out['lease_blockers']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in json.loads(l.split(' ',1)[1]).get('unallocated_lease_maturities',[])]
                   out['explicit_debt_balances']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in [json.loads(l.split(' ',1)[1]).get('explicit_debt_balances',{})] if p]
                   facts=[v for v in allfacts if v.get('kind')==k and v.get('status')=='verified']
+                  if c=='014470':
+                      out['accrual_bridge']=[v.get('cross_document_evidence') for v in facts if v.get('source_strategy')=='original_preannual_accrual_bridge_complete_debt']
+                  
                   if c=='101140':
                       out['warrant_proof']=[dict(source=v.get('source_file'),table=v.get('table_index'),prior_table=v.get('prior_table_index'),note_current=v.get('note_current'),note_prior=v.get('note_prior'),account_names=v.get('account_names')) for v in facts if v.get('source_strategy')=='original_two_period_classified_debt_api_reconciliation']
                       assert len(out['warrant_proof'])==1
@@ -215,13 +262,17 @@ jobs:
           replay_expected={"089790":[2170000000],"065690":[16365310380],"100220":[0],"003960":[5093188000],"080580":[845000000]}
           replay_disagreements={c:[a,actual.get(c)] for c,a in replay_expected.items() if actual.get(c)!=a}
           emit('PILOT100_REPLAY_GUARD',replay_disagreements)
-          assert not regressions and not conflicts and not errors and not replay_disagreements and gains==dict(replay_expected,**{'101140':[2811021561]})
+          assert not regressions and not conflicts and not errors and not replay_disagreements and gains==dict(replay_expected,**{'101140':[2811021561],'014470':[100000000]})
           priority={c:next(x for x in result if x['code']==c) for c in ('053700','034310','019210')}
           remaining=[x for x in result if x['code'] in ["001440","001520","003280","009070","013520","014470","015230","019210","032540","034310","038680","047920","053700","089030","101140"]]
           assert len(remaining)==15 and all(x['status']=='reviewed' for x in remaining)
           hierarchy_case=next(x for x in remaining if x['code']=='047920')
           assert hierarchy_case['noncurrent_hierarchy_reconciled'] and not hierarchy_case['verified'],hierarchy_case
           emit('PILOT100_V30_REMAINING',dict(reviewed=len(remaining),verified=[x['code'] for x in remaining if x['verified']],long_hierarchy=hierarchy_case['noncurrent_hierarchy_reconciled']))
+          bridge_case=next(x for x in remaining if x['code']=='014470')
+          assert bridge_case['verified'][0]['amount']==100000000 and len(bridge_case['accrual_bridge'])==1,bridge_case
+          assert bridge_case['accrual_bridge'][0]['first_receipt']=='20160330003334'
+          emit('V37_FIXED100_BRIDGE',bridge_case['accrual_bridge'])
           warrant_case=next(x for x in remaining if x['code']=='101140')
           assert warrant_case['verified'][0]['amount']==2811021561 and len(warrant_case['warrant_proof'])==1,warrant_case
           wp=warrant_case['warrant_proof'][0]
