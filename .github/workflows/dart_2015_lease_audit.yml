@@ -1,4 +1,4 @@
-name: DART v32 first versus stored original evidence audit (read only)
+name: DART v33 first-receipt evidence differential for 012170 and 048870 (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 97eb9b3c8168ddfb11dc252a9eaa137dee260cb6
+          ref: 7b03d9aebca42c895f8da3dcf5d405e0bf5ff9b1
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -25,60 +25,69 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Compare 31 original pairs with unchanged API anchors
+      - name: Inspect first vs amended exact balance anchors and source rows for two differences
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import collections,concurrent.futures,contextlib,datetime,gzip,io,json,os,pickle,re,time,urllib.parse,urllib.request
+          import collections,contextlib,gzip,io,json,os,pickle,re,urllib.parse,urllib.request
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount
           from analysis.financials.coverage_core import normalized
           from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
-          from collectors.dart.collect_original_evidence import receipt_of
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          selected=[["002700","20160330001987","20160516002381"],["003960","20160330002780","20160516002483"],["004370","20160329000746","20160516002521"],["005070","20160329000645","20180817000160"],["006400","20160330003686","20160630000416"],["007980","20160330002422","20160516001774"],["008600","20160330001969","20160330003617"],["012170","20160330003884","20171228000007"],["012450","20160330003473","20160516002683"],["013520","20160330001649","20160516001697"],["014190","20160330000801","20161115000092"],["014470","20160330003334","20160513004949"],["014710","20160330003340","20160516002619"],["019210","20160330004132","20160516001815"],["032350","20160330002846","20160527000340"],["034220","20160330003916","20160516001596"],["035000","20160330003279","20160531000113"],["036540","20160330003414","20160516002573"],["042940","20160330004191","20160531001942"],["046210","20160330000906","20160512000578"],["046970","20160330003764","20160530000636"],["047920","20160330000362","20160516001937"],["048870","20160330004591","20160331001202"],["049480","20160330002388","20160517000058"],["054300","20160330001766","20160516002709"],["058470","20160330000980","20160513000937"],["071670","20160330000540","20160516002713"],["074610","20160329000457","20160510002229"],["089030","20160330004526","20160516000925"],["089790","20160330001910","20160512000794"],["112610","20160330003605","20160525000400"]]
-          def fetch(endpoint,args,json_response=False):
-              url='https://opendart.fss.or.kr/api/'+endpoint+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**args))
-              for attempt in range(2):
-                  try:
-                      with urllib.request.urlopen(url,timeout=55) as response:
-                          return json.load(response) if json_response else response.read(32*1024*1024+1)
-                  except Exception:
-                      if attempt:raise
-                      time.sleep(1)
-          def fingerprint(body,scope):
-              import hashlib
-              counts=collections.Counter()
-              for filename,raw in original_zip_texts(body):
-                  p=TableParser();p.feed(raw)
-                  for t in p.tables:
-                      if t.get('nested') or t.get('document_scope')!=scope:continue
-                      rows=tuple(tuple((normalized(c['text']),c.get('rowspan','1'),c.get('colspan','1')) for c in row) for row in t['rows'])
-                      if not any(parse_amount(c['text']) is not None for row in t['rows'] for c in row):continue
-                      unit=table_unit_evidence(t)
-                      key=(rows,unit.get('unit'),unit.get('strategy'),normalized(t.get('section_label','')))
-                      counts[hashlib.sha256(repr(key).encode()).hexdigest()]+=1
-              return counts
-          def review(pair):
-              c,first,stored=pair
-              try:
-                  from collectors.financial.collect_inputs import original_ev_balance_inputs
-                  r=db[(c,2015,'annual')]
-                  assert r['source_receipt']==stored
-                  f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-                  assert receipt_of(f)==stored
-                  a=fetch('document.xml',dict(rcept_no=first))
-                  b=fetch('document.xml',dict(rcept_no=stored))
-                  fa=fingerprint(a,r['scope']);fb=fingerprint(b,r['scope'])
-                  def run(body,receipt):
-                      facts=original_ev_balance_inputs(body,f,lease_receipt=receipt)
-                      return sorted((x.get('kind'),x.get('amount_krw'),x.get('source_strategy')) for x in facts if x.get('status')=='verified' and x.get('kind') in ('borrowings','eligible_short_financial_assets','lease_liabilities'))
-                  va=run(a,first);vb=run(b,stored)
-                  return dict(code=c,scope=r['scope'],first=first,stored=stored,first_tables=sum(fa.values()),stored_tables=sum(fb.values()),first_only=sum((fa-fb).values()),stored_only=sum((fb-fa).values()),first_facts=va,stored_facts=vb,status='same_candidates' if va==vb else 'different_candidates')
-              except Exception as e:return dict(code=c,status='error',error=type(e).__name__,message=str(e)[:180])
-          # Sequential to avoid shared parser state; no production writes.
-          for pair in sorted(selected,key=lambda x:(x[0] not in ('005070','012170'),x[0])):
-              v=review(pair)
-              print('V32_PAIR '+json.dumps(v,ensure_ascii=False,separators=(',',':')),flush=True)
+          def get(n):
+              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=n))
+              with urllib.request.urlopen(url,timeout=80) as r:return r.read(32*1024*1024+1)
+          def emit(kind,v):print(kind+' '+json.dumps(v,ensure_ascii=False,separators=(',',':'),default=str),flush=True)
+          def cells(t):return [[normalized(c['text']).replace('&cr;','') for c in row] for row in t['rows']]
+          def vals(v):
+              a=parse_amount(v)
+              return abs(a) if isinstance(a,int) else None
+          for code,first,stored in [('012170','20160330003884','20171228000007'),('048870','20160330004591','20160331001202')]:
+              d=db[(code,2015,'annual')]
+              assert d['source_receipt']==stored
+              f=dict(ticker=code,year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
+              groups=ordered_bs_sections(f)
+              wanted=('current_assets','current_liabilities','noncurrent_liabilities')
+              anchors={k:[(r['account_nm'],r['account_id'],_bs_pair(r)) for r in [groups[k]['total'],*groups[k]['rows']]] for k in wanted}
+              emit('V33_API',dict(code=code,scope=d['scope'],anchors=anchors))
+              bodies={kind:get(n) for kind,n in [('first',first),('stored',stored)]}
+              proofs={}
+              for kind,n in [('first',first),('stored',stored)]:
+                  logs=io.StringIO()
+                  with contextlib.redirect_stdout(logs):
+                      result=original_ev_balance_inputs(bodies[kind],f,lease_receipt=n)
+                  facts=[v for v in result if v.get('status')=='verified' and v.get('kind') in ('borrowings','eligible_short_financial_assets','lease_liabilities')]
+                  proofs[kind]=facts
+                  emit('V33_PROOFS',dict(code=code,kind=kind,receipt=n,facts=facts))
+              amounts=set()
+              for k,li in anchors.items():
+                  for l,i,pair in li:
+                      if not pair:continue
+                      if not re.search(r'금융|차입|사채|예치|예금|기타|대여|채무|부채',l):continue
+                      for v in pair:
+                          if v and abs(v)>=1000000:
+                              v=abs(v);amounts.update([v,v//1000,(v+500)//1000])
+              for v in proofs['stored']:
+                  a=v.get('amount_krw')
+                  if a:amounts.update([a,a//1000,(a+500)//1000])
+              for kind in ('first','stored'):
+                  found=[];scopes=collections.Counter();files=[]
+                  for file,raw in original_zip_texts(bodies[kind]):
+                      p=TableParser();p.feed(raw);files.append(file)
+                      for t in p.tables:
+                          if t.get('nested'):continue
+                          scope=t.get('document_scope')
+                          scopes[str(scope)]+=1
+                          rows=cells(t)
+                          if not rows:continue
+                          hits=[r for r in rows if any(vals(c) in amounts for c in r[1:])]
+                          relevant=[r for r in rows if r and re.search(r'차입|사채|예금|예치|금융상품|금융자산|금융부채|기타유동|기타비유동|대여|담보',r[0])]
+                          selected=any(v.get('source_file')==file and v.get('table_index')==t.get('table_index') for v in proofs[kind])
+                          if not hits and not (relevant and len(rows)<35) and not selected:continue
+                          score=100*selected+12*(scope==d['scope'])+min(30,len(hits)*6)+min(18,len(relevant)*3)
+                          found.append((score,dict(file=file,table=t['table_index'],scope=scope,section=normalized(t.get('section_label') or '')[-180:],local=normalized(t.get('local_unit_context') or '')[-140:],unit=table_unit_evidence(t),rows=rows[:35] if len(rows)<=35 else rows[:3]+hits[:15]+relevant[:10],hits=len(hits))))
+                  emit('V33_SCAN',dict(code=code,kind=kind,files=files,scopes=scopes,selected=len(found),tables=[v for _,v in sorted(found,key=lambda a:-a[0])[:28]]))
           PY
