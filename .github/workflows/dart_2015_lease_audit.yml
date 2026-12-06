@@ -1,4 +1,4 @@
-name: DART v48 historical financing detail audit (read only)
+name: DART v49 liability classification and cashflow bridge (read only)
 on:
   push:
     branches:
@@ -26,73 +26,50 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Inspect prior and annual original financing details
+      - name: Compare audited statement captions and cashflow details
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import gzip,pickle,json,os,urllib.parse,urllib.request,io,zipfile,xml.etree.ElementTree as ET,re,concurrent.futures
+          import gzip,pickle,json,os,urllib.parse,urllib.request,io,zipfile,re,concurrent.futures
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
           from analysis.financials.coverage_core import normalized
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
+          from html.parser import HTMLParser
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
           def emit(tag,item):print(tag,json.dumps(item,ensure_ascii=False,separators=(',',':')),flush=True)
-          def get(path,**q):
-              u='https://opendart.fss.or.kr/api/'+path+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**q))
-              with urllib.request.urlopen(u,timeout=70) as r:return r.read(32*1024*1024+1)
-          corp=ET.fromstring(zipfile.ZipFile(io.BytesIO(get('corpCode.xml'))).read('CORPCODE.xml'))
-          codes=['003280','019210','047920']
-          rules={'003280':r'장기연불|장기미지급금|현재가치할인차금|총차입금|순차입금|단기금융부채|장기금융부채|임대보증금|기타비유동금융부채','019210':r'금융리스|유동성대체|총차입금|순차입금|리스부채|리스료|차입금및사채|당기손익인식금융부채','047920':r'기타유동금융부채|147,959|147,960|161,416|161,417|136,930|136,931|기타금융부채|예수금|수입보증금|선수수익|총차입금|순차입금|금융부채의범주'}
-          def audit(code,n,kind):
-              try:
-                  b=get('document.xml',rcept_no=n)
-                  if not zipfile.is_zipfile(io.BytesIO(b)):
-                      return dict(code=code,n=n,kind=kind,error=ET.fromstring(b).findtext('status'))
-                  hits=[]
-                  for fn,body in original_zip_texts(b):
-                      p=TableParser();p.feed(body)
-                      for t in p.tables:
-                          if t.get('nested'):continue
-                          rows=[[normalized(c['text']) for c in row] for row in t['rows']]
-                          labels=' '.join(' '.join(r[:2]) for r in rows)
-                          flat=' '.join(' '.join(r) for r in rows)
-                          # Keep detailed schedules with explicit distinctive labels,
-                          # not general statement sections or consolidated duplicate copies.
-                          pat=rules[code]
-                          if not re.search(pat,labels if code!='047920' else flat):continue
-                          if len(rows)>45:
-                              rows=[r for j,r in enumerate(rows) if j<4 or re.search(pat,' '.join(r)) or re.search(r'^(합계|총계|소계|금융부채|부채총계|유동부채|비유동부채)',r[0] if r else '')]
-                          if len(rows)>55:continue
-                          hits.append(dict(f=fn,i=t['table_index'],scope=t.get('document_scope'),section=t.get('section_label'),unit=table_unit_evidence(t),rows=rows))
-                  # exact public source snippets search in text without emitting whole document
-                  return dict(code=code,n=n,kind=kind,tables=hits)
-              except Exception as e:return dict(code=code,n=n,kind=kind,error=type(e).__name__)
-          tasks=[]
-          for c in codes:
-              d=db[(c,2015,'annual')]
-              cc=next(x.findtext('corp_code') for x in corp if x.findtext('stock_code')==c)
-              allr=json.loads(get('list.json',corp_code=cc,bgn_de='20150101',end_de='20160531',page_count=100))
-              reports=[x for x in allr.get('list',[]) if re.search(r'사업보고서|반기보고서|분기보고서|주주총회소집공고|감사보고서',x['report_nm'])]
-              emit('V48_LIST',dict(code=c,stored=d['source_receipt'],reports=[(x['rcept_no'],x['report_nm']) for x in reports]))
-              chosen={d['source_receipt']:'stored'}
-              for x in reports:
-                  name=x['report_nm'];n=x['rcept_no']
-                  if ('2014.12' in name or '2015.12' in name or '2015.09' in name or '2015.06' in name or '2015.03' in name or '주주총회소집공고' in name):
-                      chosen.setdefault(n,name)
-              tasks.extend((c,n,k) for n,k in chosen.items())
-          results=[]
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              for r in pool.map(lambda x:audit(*x),tasks):
-                  if 'error' in r:emit('V48_ERROR',r);continue
-                  tables=r.pop('tables');emit('V48_REPORT',dict(r,tables=len(tables)))
-                  found=set()
-                  for t in tables:
-                      fp=json.dumps(t['rows'],ensure_ascii=False)
-                      if fp in found:continue
-                      found.add(fp)
-                      emit('V48_TABLE',dict(r,**t))
-                  results.append(r)
-          emit('V48_SUMMARY',dict(attempted=len(tasks),success=len(results),codes=sorted({x['code'] for x in results})))
-          assert set(x['code'] for x in results)==set(codes)
+          def get(n):
+              u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=n))
+              with urllib.request.urlopen(u,timeout=60) as r:return r.read(32*1024*1024+1)
+          # Prior / first available / stored. The later filing only supplies context.
+          tasks=[('047920',x) for x in ('20160516001937','20160330000362','20160308000116','20150527000109','20150331000828','20170330001218')]+[('003280','20160329000856'),('019210','20160516001815')]
+          pat=r'기타유동부채|기타유동금융부채|예수금|선수수익|147959850|161416516|136930451|13456666|24486065|금융부채의종류|금융부채의범주|총차입금|순차입금|자본조달비율|연불|금융리스|차입금의유동성대체'
+          class Text(HTMLParser):
+              def __init__(self):super().__init__();self.parts=[]
+              def handle_data(self,d):
+                  t=normalized(d)
+                  if len(t)>12 and re.search(pat,t.replace(',','')):self.parts.append(t[:800])
+          for c,n in tasks:
+              body=get(n)
+              if not zipfile.is_zipfile(io.BytesIO(body)):emit('V49_ERROR',dict(c=c,n=n));continue
+              seen=set();count=0
+              for fn,raw in original_zip_texts(body):
+                  p=TableParser();p.feed(raw)
+                  pp=Text();pp.feed(raw)
+                  for msg in list(dict.fromkeys(pp.parts))[:25]:emit('V49_TEXT',dict(c=c,n=n,f=fn,text=msg))
+                  for t in p.tables:
+                      if t.get('nested'):continue
+                      rows=[[normalized(x['text']) for x in row] for row in t['rows']]
+                      s=' '.join(' '.join(r) for r in rows);ss=s.replace(',','')
+                      if c=='047920':
+                          match=re.search(r'기타유동부채|기타유동금융부채|예수금|선수수익|147959850|161416516|136930451|13456666|24486065',ss) or ("금융부채" in s and ("상각후원가" in s or "공정가치" in s)) or ("영업활동" in s and "재무활동" in s)
+                      elif c=='003280':match=(t.get('document_scope')=='CFS' and (t['table_index'] in (87,88,89,93,94,95,96,97,98,105,106,140,143,144,145,146,147,148,149) or "총차입금" in s or "순차입금" in s))
+                      else:match=t['table_index'] in (576,579,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596)
+                      if not match:continue
+                      key=json.dumps(rows,ensure_ascii=False)
+                      if key in seen:continue
+                      seen.add(key);count+=1
+                      if len(rows)>110:continue
+                      emit('V49_TABLE',dict(c=c,n=n,f=fn,i=t['table_index'],scope=t.get('document_scope'),section=t.get('section_label'),unit=table_unit_evidence(t),rows=rows))
+              emit('V49_REPORT',dict(c=c,n=n,tables=count))
           PY
