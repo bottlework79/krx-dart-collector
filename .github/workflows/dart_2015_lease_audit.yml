@@ -1,4 +1,4 @@
-name: DART v45 complete expense and funding cross reconciliation (read only)
+name: DART v46 candidate disposal diagnostic positive and negative tests (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 6ab8c386de1101fe252cc3b04f1c4288be90d993
+          ref: d697a11dd72013107cbb6a23e158b9c0b7c76c64
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -26,34 +26,25 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Inspect operating payable, cash-flow, maturity, and complete financing notes
+      - name: Run targeted regression and actual DART proof
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
+          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests.test_disposal_pending_inventory_diagnostic_reconciles_other_liabilities
           python - <<'PY'
-          import concurrent.futures,json,os,re,urllib.parse,urllib.request
-          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
-          from analysis.financials.coverage_core import normalized
-          def scan(no):
-              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=no))
-              with urllib.request.urlopen(url,timeout=60) as r:body=r.read(32*1024*1024+1)
-              hits=[]
-              for fn,raw in original_zip_texts(body):
-                  p=TableParser();p.feed(raw)
-                  for t in p.tables:
-                      if t.get('nested') or t.get('document_scope')!='CFS':continue
-                      rr=[[normalized(c['text']).replace('&cr;','') for c in r] for r in t['rows']]
-                      if not rr:continue
-                      ctx=normalized(t.get('section_label') or '')[-200:];local=normalized(t.get('local_unit_context') or '')[-600:]
-                      labels='|'.join(r[0] for r in rr if r)
-                      if not ('00761' in fn and no=='20160330000895' and (t['table_index'] in range(28,40) or t['table_index'] in range(49,60) or t['table_index'] in range(77,83)) or re.search(r'기타지급채무|기타유동부채|미지급비용등|매각예정부채|차입금\(.*\)|재무활동으로부터의순현금흐름|금융부채|차입금',labels) and (len(rr)<25 or '유동부채' not in labels) and re.search(r'기타지급채무|기타유동부채|미지급비용|금융상품|유동성위험|계약상현금흐름|차입금|중단영업|자본관리',ctx+local+'|'.join(rr[0]))):continue
-                      if len(rr)>35:continue
-                      key=repr(rr)
-                      if any(x['rows']==rr for x in hits):continue
-                      hits.append(dict(file=fn,i=t['table_index'],scope=t.get('document_scope'),scope_evidence=t.get('document_scope_evidence'),section=ctx,local=local,unit=table_unit_evidence(t),rows=rr))
-              print('V45_SCAN '+json.dumps(dict(no=no,tables=hits),ensure_ascii=False,separators=(',',':')),flush=True);return len(hits)
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:out=list(ex.map(scan,['20160330000895','20150331000603','20140331000772']))
-          print('V45_SUMMARY '+json.dumps(out),flush=True)
-          assert all(out)
+          import contextlib,gzip,io,json,os,pickle,urllib.parse,urllib.request
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
+          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))[('032540',2015,'annual')]
+          f=dict(ticker='032540',year=2015,report='annual',fs_div=d['scope'],source_receipt=d['source_receipt'],rows=d['api_rows'])
+          url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=d['source_receipt']))
+          with urllib.request.urlopen(url,timeout=60) as r:body=r.read(32*1024*1024+1)
+          out=io.StringIO()
+          with contextlib.redirect_stdout(out):facts=original_ev_balance_inputs(body,f)
+          logs=[json.loads(l.split(' ',1)[1]) for l in out.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ')]
+          proofs=[i for l in logs for i in l['unclassified_disposal_debt']]
+          print('V46_ACTUAL '+json.dumps(dict(proofs=proofs,verified=[x for x in facts if x['kind']=='borrowings']),ensure_ascii=False),flush=True)
+          assert not any(x['kind']=='borrowings' and x['status']=='verified' for x in facts)
+          assert len(proofs)==1 and proofs[0]['disclosed_borrowings_krw']==[749325179,1723561947] and proofs[0]['unclassified_disposal_krw']==[2662486,2662486]
+          assert proofs[0]['category_table_indices']==[35,37] and proofs[0]['payable_table_index']==53 and proofs[0]['lender_table_index']==55 and proofs[0]['disposal_table_index']==79
           PY
