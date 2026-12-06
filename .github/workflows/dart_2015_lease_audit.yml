@@ -1,4 +1,4 @@
-name: DART v35 legacy original cashflow candidate and fixed 100 regression (read only)
+name: DART v36 legacy CF header candidate and fixed 100 regression (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 7cb4866794b29fdfdca38a1880a26fc5ebb29a95
+          ref: 05ebaf5b9937e28c18e612855430d6e3cdef9ab9
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
