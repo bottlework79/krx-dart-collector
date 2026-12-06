@@ -40,7 +40,26 @@ jobs:
           url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=d['source_receipt']))
           with urllib.request.urlopen(url,timeout=60) as r:body=r.read(32*1024*1024+1)
           out=io.StringIO()
+          import sys
+          def trace_calls(frame,event,arg):
+              if event=='call' and frame.f_code.co_name in ('record_unresolved_precision_diagnostics','category'):
+                  return trace_lines
+              return None
+          def trace_lines(frame,event,arg):
+              if event=='return':
+                  v=frame.f_locals
+                  if frame.f_code.co_name=='record_unresolved_precision_diagnostics':
+                      def summary(q):
+                          return [t[0].get('table_index') for t in q] if isinstance(q,list) else None
+                      z={k:v.get(k) for k in ('filename','p','np','o','d','tr','st','lt','total','hypothetical')}
+                      z.update({k:summary(v.get(k)) for k in ('inventory','operating','pending')})
+                      print('V46_TRACE '+json.dumps(z,ensure_ascii=False,default=str),file=sys.__stderr__,flush=True)
+                  elif frame.f_code.co_name=='category':
+                      t=v.get('t');print('V46_CATEGORY '+json.dumps(dict(i=t.get('table_index') if t else None,j=v.get('j'),ok=arg,vals=v.get('vals'),anchors=v.get('anchors')),ensure_ascii=False,default=str),file=sys.__stderr__,flush=True)
+              return trace_lines
+          sys.settrace(trace_calls)
           with contextlib.redirect_stdout(out):facts=original_ev_balance_inputs(body,f)
+          sys.settrace(None)
           logs=[json.loads(l.split(' ',1)[1]) for l in out.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ')]
           proofs=[i for l in logs for i in l['unclassified_disposal_debt']]
           print('V46_ACTUAL '+json.dumps(dict(proofs=proofs,verified=[x for x in facts if x['kind']=='borrowings']),ensure_ascii=False),flush=True)
