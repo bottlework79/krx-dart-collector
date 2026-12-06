@@ -1,4 +1,4 @@
-name: DART v33 first-receipt evidence differential for 012170 and 048870 (read only)
+name: DART v34 first-receipt four-note and cashflow equivalence (read only)
 on:
   push:
     branches:
@@ -25,7 +25,7 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Inspect first vs amended exact balance anchors and source rows for two differences
+      - name: Verify first-receipt financial-product evidence with original captions
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -42,52 +42,35 @@ jobs:
               with urllib.request.urlopen(url,timeout=80) as r:return r.read(32*1024*1024+1)
           def emit(kind,v):print(kind+' '+json.dumps(v,ensure_ascii=False,separators=(',',':'),default=str),flush=True)
           def cells(t):return [[normalized(c['text']).replace('&cr;','') for c in row] for row in t['rows']]
-          def vals(v):
-              a=parse_amount(v)
-              return abs(a) if isinstance(a,int) else None
-          for code,first,stored in [('012170','20160330003884','20171228000007'),('048870','20160330004591','20160331001202')]:
-              d=db[(code,2015,'annual')]
-              assert d['source_receipt']==stored
-              f=dict(ticker=code,year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
-              groups=ordered_bs_sections(f)
-              wanted=('current_assets','current_liabilities','noncurrent_liabilities')
-              anchors={k:[(r['account_nm'],r['account_id'],_bs_pair(r)) for r in [groups[k]['total'],*groups[k]['rows']]] for k in wanted}
-              emit('V33_API',dict(code=code,scope=d['scope'],anchors=anchors))
-              bodies={kind:get(n) for kind,n in [('first',first),('stored',stored)]}
-              proofs={}
-              for kind,n in [('first',first),('stored',stored)]:
-                  logs=io.StringIO()
-                  with contextlib.redirect_stdout(logs):
-                      result=original_ev_balance_inputs(bodies[kind],f,lease_receipt=n)
-                  facts=[v for v in result if v.get('status')=='verified' and v.get('kind') in ('borrowings','eligible_short_financial_assets','lease_liabilities')]
-                  proofs[kind]=facts
-                  emit('V33_PROOFS',dict(code=code,kind=kind,receipt=n,facts=facts))
-              amounts=set()
-              for k,li in anchors.items():
-                  for l,i,pair in li:
-                      if not pair:continue
-                      if not re.search(r'금융|차입|사채|예치|예금|기타|대여|채무|부채',l):continue
-                      for v in pair:
-                          if v and abs(v)>=1000000:
-                              v=abs(v);amounts.update([v,v//1000,(v+500)//1000])
-              for v in proofs['stored']:
-                  a=v.get('amount_krw')
-                  if a:amounts.update([a,a//1000,(a+500)//1000])
-              for kind in ('first','stored'):
-                  found=[];scopes=collections.Counter();files=[]
-                  for file,raw in original_zip_texts(bodies[kind]):
-                      p=TableParser();p.feed(raw);files.append(file)
-                      for t in p.tables:
-                          if t.get('nested'):continue
-                          scope=t.get('document_scope')
-                          scopes[str(scope)]+=1
-                          rows=cells(t)
-                          if not rows:continue
-                          hits=[r for r in rows if any(vals(c) in amounts for c in r[1:])]
-                          relevant=[r for r in rows if r and re.search(r'차입|사채|예금|예치|금융상품|금융자산|금융부채|기타유동|기타비유동|대여|담보',r[0])]
-                          selected=any(v.get('source_file')==file and v.get('table_index')==t.get('table_index') for v in proofs[kind])
-                          if not hits and not (relevant and len(rows)<35) and not selected:continue
-                          score=100*selected+12*(scope==d['scope'])+min(30,len(hits)*6)+min(18,len(relevant)*3)
-                          found.append((score,dict(file=file,table=t['table_index'],scope=scope,section=normalized(t.get('section_label') or '')[-180:],local=normalized(t.get('local_unit_context') or '')[-140:],unit=table_unit_evidence(t),rows=rows[:35] if len(rows)<=35 else rows[:3]+hits[:15]+relevant[:10],hits=len(hits))))
-                  emit('V33_SCAN',dict(code=code,kind=kind,files=files,scopes=scopes,selected=len(found),tables=[v for _,v in sorted(found,key=lambda a:-a[0])[:28]]))
+          code='048870'; first='20160330004591'; stored='20160331001202'
+          d=db[(code,2015,'annual')]
+          assert d['source_receipt']==stored and d['scope']=='CFS'
+          f=dict(ticker=code,year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
+          def tables(receipt):
+              raw=get(receipt); files=dict(original_zip_texts(raw))
+              p=TableParser();p.feed(files['/'+receipt+'.xml'])
+              return raw,{t['table_index']:t for t in p.tables if t.get('document_scope')=='CFS' and not t.get('nested')}
+          b0,t0=tables(first); b1,t1=tables(stored)
+          with contextlib.redirect_stdout(io.StringIO()):
+              proofs=original_ev_balance_inputs(b1,f,lease_receipt=stored)
+          proof=[p for p in proofs if p.get('status')=='verified' and p.get('kind')=='eligible_short_financial_assets']
+          assert len(proof)==1 and proof[0]['amount_krw']==1000000
+          pr=proof[0]['bucket_evidence'][0]; ids=pr['category_sources']; assert len(ids)==5
+          def clean(t):
+              return [r for r in cells(t) if r and any(r) and not(len(r)==1 and '단위:' in r[0])]
+          def num(s):
+              n=parse_amount(s)
+              return n if isinstance(n,int) else None
+          def sig(t):
+              rr=clean(t)
+              return [tuple([r[0]]+[num(x) if num(x) is not None else x for x in r[1:]]) for r in rr]
+          notes={}
+          for i in ids[1:]:
+              a=t1[i]; matches=[j for j,b in t0.items() if sig(b)==sig(a) and table_unit_evidence(b)==table_unit_evidence(a)]
+              notes[i]=matches
+              emit('V34_NOTE',dict(stored_table=i,first_tables=matches,stored_unit=table_unit_evidence(a),rows=clean(a)))
+          cf0=t0[47]; cf1=t1[ids[0]]
+          emit('V34_CF',dict(first_table=47,first_rows=clean(cf0),stored_table=ids[0],stored_rows=clean(cf1)))
+          emit('V34_BS',dict(first_table=41,rows=clean(t0[41])))
+          emit('V34_RESULT',dict(code=code,original=first,stored=stored,matched_note_count=sum(len(v)==1 for v in notes.values()),note_count=4,note_mapping=notes,automated_production_change=False))
           PY
