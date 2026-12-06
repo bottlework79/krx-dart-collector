@@ -1,4 +1,4 @@
-name: DART v51 exact asset identities and earlier report audit (read only)
+name: DART v52 full note cross-check (read only)
 on:
   push:
     branches:
@@ -26,110 +26,30 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Inspect numeric identities and named bank products in available earlier documents
+      - name: Audit adjacent original notes and footnotes
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import gzip,pickle,json,os,urllib.parse,urllib.request,io,zipfile,xml.etree.ElementTree as ET,re,concurrent.futures,collections
+          import io,os,json,urllib.parse,urllib.request,zipfile,concurrent.futures
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
           from analysis.financials.coverage_core import normalized
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          codes=['001440','009070','013520','015230','034310','038680','053700','089030']
-          def emit(tag,item):print(tag,json.dumps(item,ensure_ascii=False,separators=(',',':')),flush=True)
-          def get(path,**q):
-              url='https://opendart.fss.or.kr/api/'+path+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**q))
-              with urllib.request.urlopen(url,timeout=60) as r:return r.read(32*1024*1024+1)
-          corp=ET.fromstring(zipfile.ZipFile(io.BytesIO(get('corpCode.xml'))).read('CORPCODE.xml'))
-          targets={}
-          tasks=[]
-          label=re.compile(r'금융|예금|예치|적금|유가증권|만기보유|매도가능|기타채권|기타유동자산|기타자산')
-          product=re.compile(r'정기예금|정기적금|정기예적금|예적금|은행예금|은행예치금|금융기관예치|단기예치|예입처|예치처|금전신탁|신탁|양도성예금|발행어음|보험|수익증권|자사주펀드|자기주식펀드|보통예금|당좌예금|CD|MMDA|MMF|M M F|환매조건부|RP|저축예금|금융상품의종류|금융상품내역|사용제한')
-          for c in codes:
-              d=db[(c,2015,'annual')]
-              f=dict(ticker=c,year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
-              secs=ordered_bs_sections(f)
-              if not isinstance(secs,dict):raise TypeError(type(secs))
-              vals=[]
-              for key in ('current_assets','noncurrent_assets'):
-                  for row in secs.get(key,{}).get('rows',[]):
-                      name=normalized(row.get('account_nm',''))
-                      p=_bs_pair(row)
-                      if p and label.search(name) and any(abs(x)>=100000 for x in p):vals.append((key,name,p))
-              manual={'013520':[28715382000,828507000,2394061000,2191750000],'015230':[46100000000,38100000000,5900000],'038680':[919680000,919681000],'089030':[3388858000],'034310':[52576829912,59816875480]}
-              targets[c]=[(name,p) for _,name,p in vals]+[('note_candidate',(n,0)) for n in manual.get(c,[])]
-              emit('V51_ANCHOR',dict(code=c,scope=d['scope'],receipt=d['source_receipt'],rows=vals))
-              cc=next(x.findtext('corp_code') for x in corp if x.findtext('stock_code')==c)
-              allr=json.loads(get('list.json',corp_code=cc,bgn_de='20150101',end_de='20160630',page_count=100))
-              reports=[x for x in allr.get('list',[]) if re.search(r'사업보고서|반기보고서|분기보고서|주주총회소집공고|감사보고서|투자설명서|증권신고서|주요사항보고서',x['report_nm'])]
-              emit('V51_LIST',dict(code=c,reports=[(x['rcept_no'],x['report_nm']) for x in reports]))
-              annuals=[x for x in reports if '사업보고서' in x['report_nm'] and '2015.12' in x['report_nm']]
-              first=min((x['rcept_no'] for x in annuals),default=d['source_receipt'])
-              chosen={d['source_receipt']:'stored'}
-              for x in reports:
-                  n=x['rcept_no'];name=x['report_nm']
-                  if '2015.12' in name or (n<=first and (any(k in name for k in ('2014.12','2015.03','2015.06','2015.09','주주총회소집공고','투자설명서','증권신고서')))):
-                      chosen.setdefault(n,name)
-              tasks.extend((c,n,k,first) for n,k in chosen.items())
-          def matches(row,tar):
-              # Numeric match at displayed precision; no inference of units or account nature.
-              results=[]
-              for col,v in enumerate(row[1:],1):
-                  z=v.replace(',','').strip().replace(' ','')
-                  if not re.fullmatch(r'\(?-?\d+\)?',z):continue
-                  num=abs(int(z.strip('()')))
-                  if num<1:continue
-                  for name,p in tar:
-                      for j,a in enumerate(p):
-                          if abs(a)<100000:continue
-                          for mul in (1,1000,1000000):
-                              if abs(num*mul-abs(a))<mul and (mul==1 or num>=10):
-                                  results.append((col,name,j,mul))
-              return results
-          def audit(code,n,kind,first):
-              try:
-                  b=get('document.xml',rcept_no=n)
-                  if not zipfile.is_zipfile(io.BytesIO(b)):
-                      return dict(code=code,n=n,kind=kind,error=ET.fromstring(b).findtext('status'))
-                  hits=[];seen=set()
-                  for fn,raw in original_zip_texts(b):
-                      p=TableParser();p.feed(raw)
-                      for t in p.tables:
-                          if t.get('nested'):continue
-                          rows=[[normalized(c['text']).replace('&cr;','') for c in row] for row in t['rows']]
-                          if not rows:continue
-                          hit=[]
-                          for i,r in enumerate(rows):
-                              m=matches(r,targets[code])
-                              if m:hit.append((i,r,m))
-                          prodrows=[(i,r) for i,r in enumerate(rows) if r and product.search(' '.join(r[:min(3,len(r))]))]
-                          # All matching amounts with exact account labels and all named
-                          # product schedules; don't infer from numbers in unrelated tables.
-                          if not prodrows and not any(label.search(' '.join(r[:2])) or re.search(r'기타|합계|소계|계$|예금|예치|적금|현금|순부채|유동',r[0] if r else '') for _,r,_ in hit):continue
-                          if not hit and not prodrows:continue
-                          # Compress BS/CF/long tables, preserving rows and total/header.
-                          keep=rows if len(rows)<=32 else [r for i,r in enumerate(rows) if i<3 or any(i==x[0] for x in hit) or any(i==x[0] for x in prodrows) or re.search(r'^(합계|총계|소계|유동자산|비유동자산|자산총계|계$)',r[0] if r else '')]
-                          if len(keep)>55:keep=keep[:55]
-                          # For matching rows, don't duplicate full match metadata for every figure.
-                          h=[(i,r[:9],m[:10]) for i,r,m in hit if (any(x[3]<=1000 for x in m) or product.search(' '.join(r[:2])))]
-                          fp=json.dumps(keep,ensure_ascii=False)
-                          if fp in seen:continue
-                          seen.add(fp)
-                          hits.append(dict(f=fn,i=t['table_index'],scope=t.get('document_scope'),section=t.get('section_label'),unit=table_unit_evidence(t),rows=keep,matches=h[:20],product_rows=len(prodrows)))
-                  return dict(code=code,n=n,kind=kind,first=first,tables=hits)
-              except Exception as e:return dict(code=code,n=n,kind=kind,error=type(e).__name__+':'+str(e)[:100])
-          results=[];errors=[];count=0
-          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-              for r in pool.map(lambda x:audit(*x),tasks):
-                  if 'error' in r:emit('V51_ERROR',r);errors.append(r);continue
-                  tables=r.pop('tables');emit('V51_REPORT',dict(r,tables=len(tables)))
-                  # All original and first reports; earlier reports only informative product tables or exact amount matches.
-                  for t in tables:
-                      if t['product_rows'] or t['matches']:
-                          emit('V51_TABLE',dict(r,**t));count+=1
-                  results.append(r)
-          emit('V51_SUMMARY',dict(attempted=len(tasks),success=len(results),errors=len(errors),codes=sorted({r['code'] for r in results}),emitted=count))
-          assert set(r['code'] for r in results)==set(codes)
+          targets={'20160330002758':[(120,135)],'20160330000439':[(29,43),(112,115),(121,123)],'20160516000925':[(128,137),(160,166)],'20160330004526':[(120,129),(152,158)],'20170331001743':[(128,133)]}
+          def audit(n):
+              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=n))
+              with urllib.request.urlopen(url,timeout=60) as r:b=r.read(32*1024*1024+1)
+              if not zipfile.is_zipfile(io.BytesIO(b)):raise RuntimeError(n+' no zip')
+              for fn,raw in original_zip_texts(b):
+                  p=TableParser();p.feed(raw)
+                  for t in p.tables:
+                      i=t['table_index']
+                      if t.get('nested') or t.get('document_scope')!='CFS':continue
+                      if not any(a<=i<=z for a,z in targets[n]):continue
+                      rows=[[normalized(c['text']).replace('&cr;','') for c in r] for r in t['rows']]
+                      print('V52_NOTE',json.dumps(dict(n=n,f=fn,i=i,scope=t.get('document_scope'),unit=table_unit_evidence(t),local=t.get('local_unit_context'),section=t.get('section_label'),rows=rows[:60]),ensure_ascii=False,separators=(',',':')),flush=True)
+              return n
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              print('V52_COMPLETE',list(pool.map(audit,targets)))
+          
           PY
