@@ -1,4 +1,4 @@
-name: DART v41 prospective comparative and alternative disclosures (read only)
+name: DART v42 targeted note and unavailable receipt recovery (read only)
 on:
   push:
     branches:
@@ -26,129 +26,81 @@ jobs:
             collectors/dart
             validation/financials/test_smoke.py
           sparse-checkout-cone-mode: false
-      - name: Inspect alternative disclosures and 2016 comparative balances
+      - name: Inspect account-specific notes and retry four unavailable receipts
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import concurrent.futures,gzip,json,os,pickle,re,urllib.parse,urllib.request
-          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount
+          import concurrent.futures,gzip,json,os,pickle,re,urllib.parse,urllib.request,zipfile,io,time
+          from analysis.financials.dart_original_extractor import TableParser, original_zip_texts,table_unit_evidence
           from analysis.financials.coverage_core import normalized
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_bs_pair
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          assets=('001440','009070','013520','015230','034310','038680','053700','089030')
-          debts=('001520','003280','019210','032540','047920')
-          def req(endpoint,args):
-              url='https://opendart.fss.or.kr/api/'+endpoint+'?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],**args))
-              with urllib.request.urlopen(url,timeout=80) as r:return r.read(32*1024*1024+1)
-          def listdocs(corp,start,end):
-              out=[]
-              for page in range(1,7):
-                  response=json.loads(req('list.json',dict(corp_code=corp,bgn_de=start,end_de=end,last_reprt_at='N',page_no=page,page_count=100)))
-                  if response.get('status')=='013':return out
-                  if response.get('status')!='000':raise ValueError('DART status '+str(response.get('status')))
-                  out.extend(response['list'])
-                  if page>=response['total_page']:return out
-              raise ValueError('incomplete_disclosure_listing')
-          def emit(kind,obj):print(kind+' '+json.dumps(obj,ensure_ascii=False,separators=(',',':'),default=str),flush=True)
-          asset_names=re.compile(r'단기금융|기타금융|금융상품|금융자산|정기예금|정기적금|정기예적금|예치금|양도성예금증서|CD|신탁|대여금|보증금|미수금|파생|보험|자사주')
-          asset_identity=re.compile(r'정기예금|정기적금|정기예적금|은행예금|은행예치금|금융기관예치|양도성예금증서|신탁예금|저축성보험|RP|환매조건부|자사주|단기대여|수익증권|임차보증금|미수금')
-          debt_names=re.compile(r'차입금|사채|리스|회생채무|미지급|매각예정부채|장기연불|기타금융부채|기타유동금융부채|기타유동부채|특수관계자채무|금융부채|분할지급')
-          debt_identity=re.compile(r'리스|회생채무|특수관계자채무|장기연불|미지급비용|매각예정부채|유동성대체|장기미지급금|차입금|사채|분할지급')
-          alternative=re.compile(r'증권신고서|투자설명서|소액공모공시서류|합병|분할|회생절차|회생계획|회사채발행|자금조달|채무증권|유상증자|감사보고서|외부감사')
-          def scan(code):
-              d=db[(code,2015,'annual')]
-              f=dict(ticker=code,year=2015,report='annual',fs_div=d['scope'],rows=d['api_rows'])
-              groups=ordered_bs_sections(f)
-              relevant=asset_names if code in assets else debt_names
-              identity=asset_identity if code in assets else debt_identity
-              keys=('current_assets','noncurrent_assets') if code in assets else ('current_liabilities','noncurrent_liabilities')
-              anchor=[]
-              for k in keys:
-                  for row in groups[k]['rows']:
-                      label=normalized(row['account_nm']);p=_bs_pair(row)
-                      if relevant.search(label) and p and p[0] not in (None,0):anchor.append((k,label,p[0]))
-              # Match at stated scale, never a magnitude-only match.
-              # Even a correlated amount is only a diagnostic, not an approval.
-              emit('V41_ANCHORS',dict(code=code,scope=d['scope'],receipt=d['source_receipt'],anchors=anchor))
-              corp=next(r['corp_code'] for r in d['api_rows'] if r.get('corp_code'))
-              docs=listdocs(corp,'20160101','20170630')
-              first=[v for v in docs if re.fullmatch(r'사업보고서\s*\(2015\.12\)',v['report_nm'])]
-              first=first[0]['rcept_no'] if len(first)==1 else d['source_receipt']
-              chosen=[]
-              for label,period in [('q1','2016.03'),('half','2016.06'),('q3','2016.09'),('fy','2016.12')]:
-                  group=[v for v in docs if re.fullmatch(r'(?:분기|반기|사업)보고서\s*\('+re.escape(period)+r'\)',v['report_nm'])]
-                  if group:chosen.append((label,min(group,key=lambda a:a['rcept_no'])))
-              corrections=[v for v in docs if '사업보고서 (2015.12)' in v['report_nm'] and v['rcept_no']!=d['source_receipt']]
-              # Alternate disclosure titles not included in prior annual/notice/quarter survey.
-              alt=[v for v in docs if alternative.search(v['report_nm']) and not re.search(r'감사보고서제출|주주총회소집|주식등의대량보유|임원',v['report_nm'])]
-              pre=[v for v in alt if v['rcept_no']<first];post=[v for v in alt if v['rcept_no']>first and v['rcept_dt']<'20160701']
-              rank=lambda v:(0 if re.search(r'증권신고서|투자설명서|회생계획|연결감사보고서',v['report_nm']) else 1,v['rcept_no'])
-              chosen += [('alternate_before',v) for v in sorted(pre,key=rank)[:3]]
-              chosen += [('alternate_after',v) for v in sorted(post,key=rank)[:2]]
-              chosen += [('correction',v) for v in sorted(corrections,key=lambda a:a['rcept_no'])[:2] if v['rcept_no']!=first]
-              emit('V41_LIST',dict(code=code,first=first,alternative_before=[(v['rcept_no'],v['report_nm']) for v in pre],alternative_after=[(v['rcept_no'],v['report_nm']) for v in post],chosen=[(k,v['rcept_no'],v['report_nm']) for k,v in chosen]))
-              successes=0;seen=set()
-              for kind,v in chosen:
-                  no=v['rcept_no']
-                  if no in seen:continue
-                  seen.add(no)
-                  try:
-                      body=req('document.xml',dict(rcept_no=no));tables=[];n=0;total=0
-                      for filename,raw in original_zip_texts(body):
-                          p=TableParser();p.feed(raw)
-                          for t in p.tables:
-                              if t.get('nested') or t.get('document_scope') not in (d['scope'],None,''):continue
-                              rr=[[normalized(c['text']).replace('&cr;','') for c in row] for row in t['rows']]
-                              if not rr:continue
-                              ev=table_unit_evidence(t);mul={'원':1,'천원':1000,'백만원':1000000}.get(ev.get('unit'))
-                              vals=[]
-                              # Some legacy primary statements have no unit; such hits are never conclusive.
-                              scales=[mul] if mul else [1,1000,1000000]
-                              for j,row in enumerate(rr):
-                                  for ci,cell in enumerate(row[1:],1):
-                                      a=parse_amount(cell)
-                                      if not isinstance(a,int) or abs(a)<1:continue
-                                      for m in scales:
-                                          for grp,lab,x in anchor:
-                                              if abs(abs(a)*m-abs(x))<m and (abs(x)>=1000000 or m==1):
-                                                  vals.append((j,ci,lab,x,m))
-                              if not vals:continue
-                              ctx=normalized(t.get('section_label') or '')[-150:]
-                              local=normalized(t.get('local_unit_context') or '')[-220:]
-                              if code in assets and re.search(r'퇴직급여|사외적립|종업원급여|확정급여|연금자산',ctx+local):continue
-                              hitrows={h[0] for h in vals}
-                              labeled=[row for row in rr if row and identity.search('|'.join(row[:2]))]
-                              names=[row for row in rr if row and relevant.search('|'.join(row[:2]))]
-                              if not labeled and not names:continue
-                              strict=[h for h in vals if relevant.search('|'.join(rr[h[0]][:2]))]
-                              if not strict:continue
-                              total+=1
-                              score=25*(t.get('document_scope')==d['scope'])+15*(mul is not None)+min(len(strict),8)*8+min(len(labeled),6)*10
-                              if re.search(r'전기말|2015[.년/-]|제\d+\(전\)기',repr(rr[:4])):score+=20
-                              if labeled:score+=20
-                              if any(w in ctx+local for w in ('기타금융자산','차입금','금융상품','기타유동부채','기타금융부채','금융리스')):score+=8
-                              short=rr if len(rr)<=27 else rr[:4]+[row for j,row in enumerate(rr[4:],4) if j in hitrows or row in labeled or row in names][:28]
-                              tables.append((score,dict(file=filename,table=t['table_index'],scope=t.get('document_scope'),section=ctx,context=local,unit=ev,matched=strict[:12],rows=short)))
-                      # Retain top tables, removing exact duplicate row layouts from attachments.
-                      selected=[];dedup=set()
-                      for score,t in sorted(tables,key=lambda a:-a[0]):
-                          key=repr(t['rows'])
-                          if key in dedup:continue
-                          dedup.add(key);selected.append(t)
-                          if len(selected)>=5:break
-                      emit('V41_SCAN',dict(code=code,kind=kind,receipt=no,title=v['report_nm'],before_first=no<first,matching_tables=total,tables=selected))
-                      successes+=1
-                  except Exception as e:emit('V41_ERROR',dict(code=code,receipt=no,error=type(e).__name__))
-              return dict(code=code,attempted=len(seen),success=successes)
+          tasks=json.loads(r'''{"001440":[["original","20160330003748"],["comparative","20170330000528"],["alternate","20160212000217"],["alternate","20160212000398"],["alternate","20160219000185"],["alternate","20160224000257"],["alternate","20160308000146"]],"013520":[["original","20160516001697"],["comparative","20170330001330"]],"009070":[["original","20160330003704"],["comparative","20170331001230"]],"015230":[["original","20160330001002"],["comparative","20170331001379"]],"034310":[["original","20160330002839"],["comparative","20170331002801"]],"038680":[["original","20160330000439"],["comparative","20170330002039"],["alternate","20160329000596"]],"053700":[["original","20160330002758"],["comparative","20170331003783"]],"089030":[["original","20160516000925"],["comparative","20170331001743"]],"001520":[["original","20160330004390"],["comparative","20170331002688"],["alternate","20160108800158"],["alternate","20160125800682"],["alternate","20160203800236"],["alternate","20160126000240"]],"003280":[["original","20160329000856"],["comparative","20170331003984"],["alternate","20160415000436"],["alternate","20160420000039"],["alternate","20160421000066"]],"019210":[["original","20160516001815"],["comparative","20170329000791"]],"032540":[["original","20160330000895"],["comparative","20170331000297"]],"047920":[["original","20160516001937"],["comparative","20170330001218"]]}''')
+          patterns={
+          '001440':r'정기예금|정기적금|양도성예금|단기금융자산|단기금융상품|기타유동성금융자산|기타유동금융자산|금융기관예치|저축성보험|신탁',
+          '009070':r'정기예금|정기적금|단기금융자산|단기금융상품|양도성예금|금융기관예치|신탁',
+          '013520':r'정기예금|정기적금|기타금융자산|기타유동금융자산|금융기관예치|양도성예금|저축성보험',
+          '015230':r'정기예금|정기적금|기타금융자산|금융기관예치|금융상품의만기|양도성예금|저축성보험',
+          '034310':r'기타단기금융자산|기타금융자산|정기예금|정기적금|금융기관예치|양도성예금|저축성보험',
+          '038680':r'단기금융자산|장단기금융자산|정기예금|양도성예금|자사주펀드|자사주신탁',
+          '053700':r'단기금융자산|단기금융상품|정기예금|정기적금|금융기관예치|양도성예금',
+          '089030':r'기타금융자산|금융상품|정기예금|정기적금|금융기관예치|양도성예금|저축성보험',
+          '001520':r'회생채무|특수관계자채무|회생담보권|회생채권|현가할인차금',
+          '003280':r'장기미지급금|장기연불|선박대금|유동성장기미지급금|분할지급|현가할인차금',
+          '019210':r'금융리스|리스부채|리스채무|유동성대체|리스료',
+          '032540':r'매각예정부채|매각예정비유동|처분집단|매각예정자산',
+          '047920':r'기타유동금융부채|기타금융부채|금융보증부채|파생상품부채|미지급비용|장기미지급금'
+          }
+          identity=r'정기예금|정기적금|정기예적금|은행예금|은행예치|금융기관예치|양도성예금|신탁|저축성보험|RP|환매조건부|자사주|대여금|보증금|미수금|회생담보권|회생채권|특수관계자채무|장기연불|선박대금|분할지급|현가할인차금|리스|처분집단|매각예정|미지급|금융보증'
+          def emit(k,o):print(k+' '+json.dumps(o,ensure_ascii=False,separators=(',',':'),default=str),flush=True)
+          def download(no):
+              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=no))
+              with urllib.request.urlopen(url,timeout=70) as r:return r.read(32*1024*1024+1)
+          def scan(code,kind,no):
+              scope=db[(code,2015,'annual')]['scope']
+              pat=re.compile(patterns[code]);idpat=re.compile(identity)
+              try:
+                  body=download(no)
+                  if not zipfile.is_zipfile(io.BytesIO(body)):
+                      time.sleep(1);body=download(no)
+                  if not zipfile.is_zipfile(io.BytesIO(body)):
+                      m=re.search(rb'<status>([0-9]+)</status>',body[:1000]);emit('V42_UNAVAILABLE',dict(code=code,kind=kind,no=no,api_status=m.group(1).decode() if m else 'nonzip',size=len(body)));return False
+                  hits=[];paras=[];seen=set();files=0
+                  for filename,raw in original_zip_texts(body):
+                      files+=1
+                      p=TableParser();p.feed(raw)
+                      for t in p.tables:
+                          if t.get('nested') or t.get('document_scope') not in (scope,None,''):continue
+                          rr=[[normalized(c['text']).replace('&cr;','') for c in row] for row in t['rows']]
+                          if not rr:continue
+                          ctx=normalized(t.get('section_label') or '')[-180:];local=normalized(t.get('local_unit_context') or '')[-250:]
+                          if code in ('001440','009070','013520','015230','034310','038680','053700','089030') and re.search(r'퇴직급여|사외적립|종업원급여|연금자산',ctx+local):continue
+                          named=[r for r in rr if pat.search('|'.join(r[:2]))]
+                          idrows=[r for r in rr if idpat.search('|'.join(r[:2]))]
+                          if not named and not (pat.search(ctx+local) and idrows):continue
+                          # Exclude repeated financial statements and category/fair-value tables unless detailed identities appear.
+                          if len(rr)>45 and len(idrows)<2:continue
+                          detailed=[r for r in named if idpat.search('|'.join(r[:2]))]
+                          score=20*bool(pat.search(ctx+local))+15*bool(idrows)+min(len(detailed),8)*6+5*min(len(named),8)+15*(t.get('document_scope')==scope)
+                          if re.search(r'공정가치|범주별|금융상품의범주|신용위험|유동성위험',ctx+local):score-=20
+                          if re.search(r'요약재무정보|연결재무제표|재무상태표',ctx) and len(rr)>30:score-=25
+                          selected=rr if len(rr)<=22 else rr[:3]+[r for r in rr[3:] if r in named or r in idrows][:22]
+                          key=repr(selected)
+                          if key in seen:continue
+                          seen.add(key)
+                          hits.append((score,dict(f=filename,i=t['table_index'],scope=t.get('document_scope'),section=ctx,unit=table_unit_evidence(t),rows=selected)))
+                      # Plain narrative paragraphs can explain identity even when values live in table captions.
+                      for frag in re.findall(r'<(?:P|TITLE|SUBTITLE)\b[^>]*>(.*?)</(?:P|TITLE|SUBTITLE)>',raw,re.I|re.S):
+                          line=normalized(re.sub(r'<[^>]*>',' ',frag)).replace('&cr;','')
+                          if 8<len(line)<1000 and pat.search(line) and idpat.search(line) and line not in paras:paras.append(line)
+                  best=[v for _,v in sorted(hits,key=lambda a:-a[0])[:10]]
+                  emit('V42_RESULT',dict(code=code,kind=kind,no=no,files=files,table_hits=len(hits),tables=best,paragraphs=paras[:15]));return True
+              except Exception as e:
+                  emit('V42_ERROR',dict(code=code,kind=kind,no=no,error=str(e)[:140]));return False
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-              fs={ex.submit(scan,c):c for c in assets+debts}
-              reports=[]
-              for future in concurrent.futures.as_completed(fs):
-                  try:
-                      result=future.result();reports.append(result);emit('V41_DONE',result)
-                  except Exception as e:emit('V41_ERROR',dict(code=fs[future],error=type(e).__name__))
-          emit('V41_SUMMARY',dict(reports=reports,attempted=sum(r['attempted'] for r in reports),success=sum(r['success'] for r in reports)))
-          assert len(reports)==13 and all(r['attempted']==r['success'] for r in reports),reports
-          PY
+              fs={ex.submit(scan,c,k,n):(c,k,n) for c,rows in tasks.items() for k,n in rows}
+              results=[(fs[f],f.result()) for f in concurrent.futures.as_completed(fs)]
+          emit('V42_SUMMARY',dict(attempted=len(results),success=sum(ok for t,ok in results),unavailable=[t for t,ok in results if not ok]))
+          assert len(set(c for (c,k,n),ok in results if k=='original' and ok))==13
+                    PY
