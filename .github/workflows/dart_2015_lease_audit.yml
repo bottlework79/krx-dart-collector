@@ -39,39 +39,26 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Trace three financing guard paths (read only)
+      - name: Inspect remaining original liability notes
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import gzip,pickle,json,os,urllib.parse,urllib.request,sys,io,contextlib
-          from collectors.financial.collect_inputs import original_ev_balance_inputs
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair
-          from analysis.financials.coverage_core import normalized
+          import gzip,pickle,json,os,urllib.parse,urllib.request,re
+          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          for c in ('003280','019210','047920'):
-              r=db[(c,2015,'annual')];f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rcept_no=r['source_receipt'],rows=r['api_rows'])
-              sections=ordered_bs_sections(f)
-              print('V57_DEBUG_BS',json.dumps(dict(code=c,sections={k:[(x['account_nm'],_bs_pair(x),x.get('account_id')) for x in sections[k]['rows']] for k in ('current_liabilities','noncurrent_liabilities')}),ensure_ascii=False))
+          for c in ('003280','019210'):
+              r=db[(c,2015,'annual')]
               url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
               with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
-              captures=[]
-              def tracer(frame,event,arg):
-                  if event=='call' and frame.f_code.co_name in ('original_ev_balance_inputs','conditional_debt','record_unresolved_precision_diagnostics'):
-                      return tracer
-                  if event=='return' and frame.f_code.co_name in ('original_ev_balance_inputs','conditional_debt','record_unresolved_precision_diagnostics'):
-                      l=frame.f_locals
-                      keys=('recovery_residuals','operating_residuals','category_debt_inventories','financing_aggregate_candidates','unresolved_lease_maturities','unreconciled_installment_debt','bucket_proofs','other','proof','fair','category','tr','pa','ac','np','uk','debt','p','cb','dp')
-                      def compact(k,v):
-                          if k=='bucket_proofs':return [(p[0][0]['account_nm'],p[0][1],p[0][2].get('debt_current_prior_krw')) for p in v.values()]
-                          if k in ('fair','category'):return [(q[0]['table_index'],q[1],q[2],q[3]) for q in v]
-                          return v
-                      captures.append(dict(fn=frame.f_code.co_name,file=l.get('filename'),data={k:compact(k,l[k]) for k in keys if k in l},result=arg if frame.f_code.co_name=='conditional_debt' else None))
-                  return tracer
-              with contextlib.redirect_stdout(io.StringIO()):
-                  sys.settrace(tracer)
-                  try: facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),lease_receipt=r['source_receipt'],include_estimates=True)
-                  finally:sys.settrace(None)
-              print('V57_DEBUG',json.dumps(dict(code=c,captures=captures),ensure_ascii=False,default=str),flush=True)
+              for fn,raw in original_zip_texts(body):
+                  p=TableParser();p.feed(raw)
+                  for t in p.tables:
+                      if t.get('nested') or t.get('document_scope')!=r['scope']:continue
+                      rows=[[x['text'] for x in row] for row in t['rows']]
+                      txt=json.dumps(rows,ensure_ascii=False)
+                      ctx=t.get('local_unit_context') or ''
+                      if re.search(r'3,598,83[34]|2,704,24[56]|64,551|637,810|639,246|당기손익인식금융부채|기타유동부채',txt+ctx) and len(txt)<18000:
+                          print('V57_NOTE',json.dumps(dict(code=c,file=fn,i=t['table_index'],unit=table_unit_evidence(t),local=ctx[:2000],rows=rows),ensure_ascii=False))
           PY
