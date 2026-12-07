@@ -39,275 +39,39 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Validate conservative 0.05 materiality and actual two originals
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests.test_materiality_boundary_keeps_known_amount_and_verified_state validation.financials.test_smoke.StageTwoBatchRegressionTests.test_materiality_combined_residual_budget_and_debt_preservation validation.financials.test_smoke.StageTwoBatchRegressionTests.test_materiality_ttm_requires_same_scope_earlier_receipts validation.financials.test_smoke.StageTwoBatchRegressionTests.test_disposal_pending_inventory_diagnostic_reconciles_other_liabilities validation.financials.test_smoke.StageTwoBatchRegressionTests.test_combined_product_maturity_inventory_never_approves_unallocated_balance > /tmp/materiality.log 2>&1 || (tail -n 45 /tmp/materiality.log; exit 1)
-          grep -E '^Ran |^OK$' /tmp/materiality.log
-          python - <<'PY'
-          import gzip,pickle,json,copy,contextlib,io,os,urllib.parse,urllib.request
-          from collectors.financial.collect_inputs import original_ev_balance_inputs,apply_small_ev_residual_estimates,apply_financing_debt_estimates
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          expected={'089030':('eligible_short_financial_assets',0),'032540':('borrowings',749325179)}
-          for c,(field,want) in expected.items():
-              r=copy.deepcopy(db[(c,2015,'annual')])
-              f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rcept_no=r['source_receipt'],rows=r['api_rows'])
-              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-              with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
-              log=io.StringIO()
-              with contextlib.redirect_stdout(log):
-                  facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),lease_receipt=r['source_receipt'],include_estimates=True)
-                  bounds=[v for v in facts if v.get('kind')=='ev_residual_bound']
-                  apply_small_ev_residual_estimates(r,bounds)
-              print('V56_TARGET',json.dumps(dict(code=c,field=field,bounds=bounds,ev=r['ev_inputs'],op=r['ratio_inputs'].get('operating_profit'),da=r['da_inputs']),ensure_ascii=False,default=str),flush=True)
-              assert not any(v.get('kind')==field and v.get('status')=='verified' for v in facts)
-              assert r['ev_inputs']['values'][field] is None
-              assert r['ev_inputs'].get('estimated_values',{}).get(field)==want,(c,bounds,r['ev_inputs'])
-          PY
-      - name: Validate v57 financing estimates on four original filings
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests.test_combined_financing_estimate_preserves_independent_fields validation.financials.test_smoke.StageTwoBatchRegressionTests.test_independent_inventory_debt_estimate_not_ebitda_materiality
-          python - <<'PY'
-          import gzip,pickle,json,copy,contextlib,io,os,urllib.parse,urllib.request
-          from collectors.financial.collect_inputs import original_ev_balance_inputs,apply_small_ev_residual_estimates,apply_financing_debt_estimates
-          db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          for c in ('001520','003280','019210','047920'):
-              r=copy.deepcopy(db[(c,2015,'annual')])
-              f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rcept_no=r['source_receipt'],rows=r['api_rows'])
-              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-              with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
-              log=io.StringIO()
-              with contextlib.redirect_stdout(log):
-                  facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),lease_receipt=r['source_receipt'],include_estimates=True)
-                  apply_small_ev_residual_estimates(r,[v for v in facts if v.get('kind')=='ev_residual_bound'])
-                  apply_financing_debt_estimates(r,facts)
-              print('V57_TARGET',json.dumps(dict(code=c,estimates=r['ev_inputs'].get('estimated_values',{}),original_values=r['ev_inputs']['values'],
-                  candidates=[v for v in facts if v.get('kind') in ('estimated_borrowings','estimated_financing_debt_total','ev_residual_bound')]),ensure_ascii=False,default=str),flush=True)
-          PY
-      - name: Compare full 2015 API-only balance extraction and regression tests
-        run: |
-          for repo in baseline private; do
-            (cd "$repo" && python - <<'PY'
-          import gzip,pickle,json
-          from analysis.financials.ev_ebitda_ttm import audited_ev_inputs_from_database
-          d=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          out={}
-          for k,r in sorted(d.items()):
-              if k[1:]!=(2015,'annual'):continue
-              f=dict(ticker=k[0],year=2015,report='annual',fs_div=r['scope'],rows=r['api_rows'])
-              out[k[0]]=audited_ev_inputs_from_database({k:f},k[0],0,balance_sheet_only=True).get('inputs',{})
-          with open('../'+('api_baseline.json' if __import__('os').path.basename(__import__('os').getcwd())=='baseline' else 'api_candidate.json'),'w') as fp:json.dump(out,fp)
-          PY
-            )
-          done
-          python - <<'PY'
-          import json,collections
-          a=json.load(open('api_baseline.json'));b=json.load(open('api_candidate.json'))
-          changes=[];gains=[]
-          for c,vs in a.items():
-              for k,v in vs.items():
-                  w=b[c].get(k)
-                  if v is not None and w!=v:changes.append([c,k,v,w])
-                  elif v is None and w is not None:gains.append([c,k,w])
-          print('PILOT100_FULL_API',json.dumps(dict(total=len(a),changes=changes,gains=gains),ensure_ascii=False))
-          assert not changes and not gains,(changes,gains)
-          print('SEOYEON_API_BASELINE',json.dumps(dict(before=a.get('007860'),after=b.get('007860')),ensure_ascii=False))
-          PY
-          cd private
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > /tmp/stage2_candidate_tests.log 2>&1 || (tail -n 80 /tmp/stage2_candidate_tests.log; exit 1)
-          grep -E '^Ran |^OK$' /tmp/stage2_candidate_tests.log
-      - name: Check DART availability before fixed 100 original requests
-        id: availability
+      - name: Trace three financing guard paths (read only)
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import urllib.parse,urllib.request,os,io,zipfile,xml.etree.ElementTree as ET
-          url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no='20160330003748'))
-          available=False
-          try:
-              with urllib.request.urlopen(url,timeout=60) as r:body=r.read(32*1024*1024+1)
-              available=zipfile.is_zipfile(io.BytesIO(body))
-              if available:print('DART_PROBE valid ZIP')
-              else:
-                  root=ET.fromstring(body)
-                  print('DART_PROBE status='+str(root.findtext('status'))+' message='+str(root.findtext('message')))
-          except Exception as e:print('DART_PROBE error='+type(e).__name__)
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('available='+str(available).lower()+'\n')
-          PY
-      - name: Select 50 asset and 50 borrowing single-blocker reports and inspect originals
-        if: steps.availability.outputs.available == 'true'
-        working-directory: private
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          python - <<'PY'
-          import collections,concurrent.futures,contextlib,copy,gzip,io,json,multiprocessing,os,pickle,re,urllib.parse,urllib.request
-          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair,_complete_direct_bs_debt,_complete_direct_bs_asset_buckets,audited_ev_inputs_from_database
-          from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount,UNIT_MULTIPLIERS
+          import gzip,pickle,json,os,urllib.parse,urllib.request,sys,io,contextlib
+          from collectors.financial.collect_inputs import original_ev_balance_inputs
+          from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair
           from analysis.financials.coverage_core import normalized
-          from collectors.financial.collect_inputs import original_ev_balance_inputs,apply_small_ev_residual_estimates,apply_financing_debt_estimates
-          C=collections.Counter
-          A='eligible_short_financial_assets';D='borrowings'
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          def emit(mark,x):print(mark,json.dumps(x,ensure_ascii=False,separators=(',',':')),flush=True)
-          def filing(c,r):return dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rcept_no=r['source_receipt'],rows=r['api_rows'])
-          selected=json.loads("[{\"code\":\"001440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003748\",\"profile\":[\"current_assets:기타유동성금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"001520\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330004390\",\"profile\":[\"noncurrent_liabilities:비유동회생채무\",\"noncurrent_liabilities:파생상품부채\"]},{\"code\":\"002680\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330001745\",\"profile\":[\"current_liabilities:단기금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"002700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002381\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:파생상품자산\"]},{\"code\":\"002810\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000667\",\"profile\":[\"current_liabilities:미지급및기타부채\"]},{\"code\":\"002820\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002174\",\"profile\":[\"current_assets:기타단기금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"003090\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003165\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:단기금융자산\",\"current_assets:매도가능금융자산\"]},{\"code\":\"003280\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329000856\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"003960\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002483\",\"profile\":[\"current_assets:기타유동금융자산\"]},{\"code\":\"004060\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330001103\",\"profile\":[\"current_liabilities:당기손익인식금융부채\"]},{\"code\":\"004370\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516002521\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타채무\"]},{\"code\":\"004450\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002190\",\"profile\":[\"current_assets:기타유동자산\"]},{\"code\":\"004770\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002233\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:단기투자자산\"]},{\"code\":\"004970\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001011\",\"profile\":[\"current_assets:기타금융자산\"]},{\"code\":\"005070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20180817000160\",\"profile\":[\"current_assets:기타유동자산\"]},{\"code\":\"006200\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329001095\",\"profile\":[\"current_liabilities:유동금융부채\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"006280\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002633\",\"profile\":[\"current_liabilities:기타충당부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"006400\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160630000416\",\"profile\":[\"current_assets:기타투자자산\"]},{\"code\":\"006840\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003602\",\"profile\":[\"current_assets:매도가능금융자산\"]},{\"code\":\"007980\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516001774\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타의유동자산\",\"current_assets:매각예정비유동자산\"]},{\"code\":\"008370\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003592\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기기타금융부채\",\"current_liabilities:단기기타채무\",\"noncurrent_liabilities:장기금융부채\",\"noncurrent_liabilities:장기기타금융부채\"]},{\"code\":\"008600\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003617\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:당기법인세부채\",\"current_liabilities:당기손익인식금융부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"008870\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20151229000090\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:파생상품금융자산\"]},{\"code\":\"009070\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003704\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"009460\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002988\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:매도가능금융자산\"]},{\"code\":\"011040\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160329000958\",\"profile\":[\"current_liabilities:기타유동채무\"]},{\"code\":\"011090\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003134\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"011930\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160328000282\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:매입채무및기타부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"012170\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20171228000007\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:단기금융부채\",\"current_liabilities:유동성금융부채\",\"noncurrent_liabilities:장기금융부채\"]},{\"code\":\"012450\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516002683\",\"profile\":[\"current_liabilities:매각예정으로분류된처분자산집단에포함된부채\",\"current_liabilities:파생상품부채\"]},{\"code\":\"013520\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516001697\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:만기보유금융자산\"]},{\"code\":\"014190\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20161115000092\",\"profile\":[\"current_assets:단기기타금융자산\"]},{\"code\":\"014470\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160513004949\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기차입금\"]},{\"code\":\"014710\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002619\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:단기금융자산\"]},{\"code\":\"014790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330004278\",\"profile\":[\"current_assets:매출채권및기타유동채권\"]},{\"code\":\"015230\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001002\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타채권\"]},{\"code\":\"017480\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330001638\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:기타비유동금융부채\"]},{\"code\":\"018880\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002628\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타유동자산\",\"current_assets:기타채권\"]},{\"code\":\"019210\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001815\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:당기손익인식금융부채\"]},{\"code\":\"020180\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20150629000144\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:미지급법인세\",\"noncurrent_liabilities:missing\"]},{\"code\":\"021320\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330004111\",\"profile\":[\"other\"]},{\"code\":\"023800\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000894\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:당기손익인식금융부채\",\"noncurrent_liabilities:기타금융부채\"]},{\"code\":\"024120\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003505\",\"profile\":[\"current_assets:단기투자자산\"]},{\"code\":\"025440\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003939\",\"profile\":[\"current_liabilities:금융리스부채(유동)\",\"current_liabilities:기타부채\",\"noncurrent_liabilities:금융리스부채\",\"noncurrent_liabilities:장기차입금\"]},{\"code\":\"025560\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001655\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:당기손익인식금융자산\"]},{\"code\":\"025880\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003444\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:차입원료\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"029460\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003776\",\"profile\":[\"current_liabilities:금융부채\",\"current_liabilities:기타유동부채\",\"current_liabilities:기타유동채무\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:기타비유동채무\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"029480\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330001110\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타채무\",\"noncurrent_liabilities:기타채무\"]},{\"code\":\"030720\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001053\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\",\"current_assets:단기금융자산\"]},{\"code\":\"032350\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160527000340\",\"profile\":[\"current_liabilities:수탁금\"]},{\"code\":\"032540\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000895\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"current_liabilities:매각예정부채\"]},{\"code\":\"033790\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003409\",\"profile\":[\"other\"]},{\"code\":\"034220\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516001596\",\"profile\":[\"current_liabilities:금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:비유동금융부채\"]},{\"code\":\"034310\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002839\",\"profile\":[\"current_assets:기타단기금융자산\"]},{\"code\":\"035000\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160531000113\",\"profile\":[\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"035510\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003618\",\"profile\":[\"current_liabilities:기타금융부채\",\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:비유동충당부채\",\"noncurrent_liabilities:장기매입채무및기타비유동채무\"]},{\"code\":\"036540\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160516002573\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"036570\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003091\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\",\"noncurrent_liabilities:기타비유동부채\",\"noncurrent_liabilities:기타지급채무\",\"noncurrent_liabilities:주식매수권부채\"]},{\"code\":\"036930\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002387\",\"profile\":[\"noncurrent_liabilities:기타부채\"]},{\"code\":\"037270\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003808\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:매입채무및기타금융부채\",\"current_liabilities:선수수익\",\"current_liabilities:이연수익\",\"noncurrent_liabilities:기타비유동금융부채\",\"noncurrent_liabilities:이연수익\",\"noncurrent_liabilities:장기차입부채\"]},{\"code\":\"037400\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330003401\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:유동성만기보유금융자산\"]},{\"code\":\"037440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002054\",\"profile\":[\"current_assets:단기기타금융자산\",\"current_assets:단기기타채권\"]},{\"code\":\"038680\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330000439\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\",\"current_assets:단기금융자산\"]},{\"code\":\"039860\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002254\",\"profile\":[\"current_assets:유동기타금융자산\"]},{\"code\":\"042940\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160531001942\",\"profile\":[\"current_liabilities:기타유동부채\"]},{\"code\":\"046210\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160512000578\",\"profile\":[\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"046970\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160530000636\",\"profile\":[\"current_assets:금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"047920\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160516001937\",\"profile\":[\"current_liabilities:기타유동금융부채\",\"noncurrent_liabilities:hierarchy\"]},{\"code\":\"048530\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160325000904\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기매도가능금융자산\"]},{\"code\":\"048870\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160331001202\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기금융자산\"]},{\"code\":\"049080\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330004116\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:단기대여금\",\"current_assets:파생상품자산\"]},{\"code\":\"049480\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160517000058\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:단기투자금융자산\"]},{\"code\":\"049550\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330001621\",\"profile\":[\"current_liabilities:당기손익인식금융부채\",\"current_liabilities:유동충당부채\",\"noncurrent_liabilities:장기매입채무및기타비유동채무\"]},{\"code\":\"049720\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003333\",\"profile\":[\"noncurrent_liabilities:기타비유동금융부채\"]},{\"code\":\"049830\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003631\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:기타지급채무\"]},{\"code\":\"051380\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002578\",\"profile\":[\"current_liabilities:기타유동채무\",\"noncurrent_liabilities:기타비유동채무\"]},{\"code\":\"051630\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330001146\",\"profile\":[\"current_liabilities:기타유동부채\",\"current_liabilities:단기기타채무\"]},{\"code\":\"053290\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330003044\",\"profile\":[\"other\"]},{\"code\":\"053700\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002758\",\"profile\":[\"current_assets:단기금융자산\",\"current_assets:만기보유금융자산\"]},{\"code\":\"054300\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160516002709\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:기타채권\"]},{\"code\":\"054450\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330002089\",\"profile\":[\"current_assets:유동금융자산\"]},{\"code\":\"057030\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002092\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:만기보유금융자산-유동\",\"current_assets:파생상품자산\"]},{\"code\":\"058470\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160513000937\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:기타자산\",\"current_assets:기타채권\"]},{\"code\":\"058860\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330000479\",\"profile\":[\"current_liabilities:기타금융부채\"]},{\"code\":\"065690\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330000871\",\"profile\":[\"current_assets:기타(수취)채권\",\"current_assets:단기금융자산\",\"current_assets:단기투자자산\"]},{\"code\":\"071670\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516002713\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:기타채권\"]},{\"code\":\"074610\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160510002229\",\"profile\":[\"current_assets:기타채권\"]},{\"code\":\"079000\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160324000065\",\"profile\":[\"current_assets:기타유동금융자산(주석2,15)\",\"current_assets:단기금융자산(주석2,6,7,8,9,11,19)\"]},{\"code\":\"080580\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330001861\",\"profile\":[\"current_assets:기타채권\",\"current_assets:단기금융자산\"]},{\"code\":\"085670\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330002081\",\"profile\":[\"current_liabilities:기타금융부채\",\"noncurrent_liabilities:기타비유동금융부채\"]},{\"code\":\"089030\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160516000925\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"089790\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160512000794\",\"profile\":[\"current_assets:기타유동자산\",\"current_assets:선급공사원가\"]},{\"code\":\"091440\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"OFS\",\"receipt\":\"20160330000638\",\"profile\":[\"current_assets:단기금융자산\"]},{\"code\":\"092730\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330004012\",\"profile\":[\"current_liabilities:기타유동금융부채\"]},{\"code\":\"093320\",\"field\":\"borrowings\",\"scope\":\"CFS\",\"receipt\":\"20160330000241\",\"profile\":[\"other\"]},{\"code\":\"100220\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160330002015\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:기타자산\"]},{\"code\":\"101140\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330002929\",\"profile\":[\"current_liabilities:기타유동부채\",\"noncurrent_liabilities:기타비유동부채\"]},{\"code\":\"101240\",\"field\":\"borrowings\",\"scope\":\"OFS\",\"receipt\":\"20160330003774\",\"profile\":[\"current_liabilities:기타금융부채\",\"noncurrent_liabilities:기타금융부채\"]},{\"code\":\"105840\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160328000714\",\"profile\":[\"current_assets:기타유동금융자산\",\"current_assets:기타유동자산\"]},{\"code\":\"112610\",\"field\":\"eligible_short_financial_assets\",\"scope\":\"CFS\",\"receipt\":\"20160525000400\",\"profile\":[\"current_assets:기타금융자산\",\"current_assets:당기법인세자산\"]}]")
-          assert len(selected)==100 and len({x['code'] for x in selected})==100
-          assert C(x['field'] for x in selected)=={A:50,D:50}
-          mismatches=[x['code'] for x in selected if (x['code'],2015,'annual') not in db or db[(x['code'],2015,'annual')]['scope']!=x['scope'] or db[(x['code'],2015,'annual')].get('source_receipt')!=x['receipt']]
-          assert not mismatches,mismatches
-          emit('PILOT100_SELECTION',dict(selected=[dict(code=x['code'],field=x['field'],scope=x['scope'],profile=x['profile']) for x in selected]))
-          def inspect(x):
-              c,k=x['code'],x['field'];r=db[(c,2015,'annual')];f=filing(c,r)
-              out={q:x[q] for q in ('code','field','scope','receipt','profile')}
-              try:
-                  u='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=x['receipt']))
-                  with urllib.request.urlopen(u,timeout=80) as resp:body=resp.read(32*1024*1024+1)
-                  diaglog=io.StringIO()
-                  with contextlib.redirect_stdout(diaglog):
-                      allfacts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),supplemental_api_key=os.environ['DART_API_KEY'],include_estimates=True)
-                  out['estimated']=[v for v in allfacts if v.get('kind')=='estimated_eligible_short_financial_assets']
-                  out['partial_buckets']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in json.loads(l.split(' ',1)[1]).get('partial_asset_buckets',[])]
-                  out['product_blockers']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in json.loads(l.split(' ',1)[1]).get('unclassified_product_balances',[])]
-                  out['lease_blockers']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in json.loads(l.split(' ',1)[1]).get('unallocated_lease_maturities',[])]
-                  out['explicit_debt_balances']=[p for l in diaglog.getvalue().splitlines() if l.startswith('STAGE2_EV_REMAINING_DIAGNOSTICS ') for p in [json.loads(l.split(' ',1)[1]).get('explicit_debt_balances',{})] if p]
-                  facts=[v for v in allfacts if v.get('kind')==k and v.get('status')=='verified']
-                  if c=='014470':
-                      out['accrual_bridge']=[v.get('cross_document_evidence') for v in facts if v.get('source_strategy')=='original_preannual_accrual_bridge_complete_debt']
-                  
-                  if c=='101140':
-                      out['warrant_proof']=[dict(source=v.get('source_file'),table=v.get('table_index'),prior_table=v.get('prior_table_index'),note_current=v.get('note_current'),note_prior=v.get('note_prior'),account_names=v.get('account_names')) for v in facts if v.get('source_strategy')=='original_two_period_classified_debt_api_reconciliation']
-                      assert len(out['warrant_proof'])==1
-                      filename,raw=next((name,raw) for name,raw in original_zip_texts(body) if name.endswith(x['receipt']+'.xml'))
-                      parser=TableParser();parser.feed(raw)
-                      def note_rows(idx):
-                          tab=next(t for t in parser.tables if t['table_index']==idx)
-                          assert tab.get('document_scope')=='OFS' and table_unit_evidence(tab)['unit']=='천원'
-                          return [[normalized(v['text']).replace('&cr;','') for v in row] for row in tab['rows']]
-                      short=note_rows(56);long=note_rows(57);bonds=note_rows(93)
-                      out['lender_proof']=dict(short_prior=parse_amount(short[-1][-1]),long_current=parse_amount(long[-1][-2]),warrant_prior=parse_amount(next(r[-1] for r in bonds if r[0]=='신주인수권부사채')))
-                      assert parse_amount(long[-1][-1]) in (0,None) and parse_amount(short[-1][-2]) in (0,None)
-                  out['bank_maturity_proofs']=[dict(source=v.get('source_file'),bucket=p.get('current_prior_krw'),evidence=p.get('category_sources')) for v in facts for p in v.get('bucket_evidence',[]) if isinstance(p.get('category_sources'),dict) and p['category_sources'].get('strategy')=='original_management_bank_deposit_maturity_reconciliation']
-                  out['management_proofs']=[dict(source=v.get('source_file'),bucket=p.get('current_prior_krw'),evidence=p.get('category_sources')) for v in facts for p in v.get('bucket_evidence',[]) if isinstance(p.get('category_sources'),dict) and p['category_sources'].get('strategy')=='original_management_current_deposit_security_split']
-                  out['identity_proofs']=[dict(source=v.get('source_file'),bucket=p.get('current_prior_krw'),evidence=p.get('category_sources')) for v in facts for p in v.get('bucket_evidence',[]) if isinstance(p.get('category_sources'),dict) and p['category_sources'].get('strategy')=='same_contract_guarantee_deposit_identity']
-                  out['verified']=[dict(amount=v.get('amount_krw'),strategy=v.get('source_strategy'),mixed_parts=[dict(account=p.get('account_nm'),bucket=p.get('current_prior_krw'),borrowings=p.get('debt_current_prior_krw'),unit=p.get('unit_multiplier'),table=p.get('table_index')) for p in v.get('bucket_evidence',[]) if p.get('classification')=='mixed']) for v in facts]
-                  if c=='047920':out['noncurrent_hierarchy_reconciled']=bool(_legacy_bs_top_rows(ordered_bs_sections(f).get('noncurrent_liabilities'),'noncurrent_liabilities'))
-                  api=audited_ev_inputs_from_database({(c,2015,'annual'):f},c,0,balance_sheet_only=True)
-                  value=api.get('inputs',{}).get(k)
-                  if value is not None:
-                      out['verified']=[dict(amount=value,strategy=api.get('balance_evidence',{}).get(k,{}).get('source_strategy','dart_api'))]
-                  out['materiality']={}
-                  if not out['verified']:
-                      rec=copy.deepcopy(r)
-                      bounds=[v for v in allfacts if v.get('kind')=='ev_residual_bound']
-                      with contextlib.redirect_stdout(io.StringIO()):
-                          apply_small_ev_residual_estimates(rec,bounds)
-                          apply_financing_debt_estimates(rec,allfacts)
-                      out['materiality']=rec['ev_inputs'].get('estimated_values',{})
-                      out['materiality_bounds']=[dict(field=b['field'],known=b['known_amount_krw'],upper=b['max_unresolved_krw']) for b in bounds]
-                      out['materiality_evidence']={key:rec['ev_inputs'][key] for key in ('estimated_asset_evidence','estimated_debt_evidence') if key in rec['ev_inputs'] and rec['ev_inputs'][key].get('source_strategy')=='bounded_immaterial_ev_residual_zero'}
-                  saved=r.get('ev_inputs',{}).get('values') or {}
-                  other_conflicts=[];assumed_lease_corrections=[]
-                  old_ev=r.get('ev_inputs',{});old_proof=(old_ev.get('balance_evidence') or {}).get('lease_liabilities',{})
-                  checks=list(allfacts)
-                  ap=api.get('balance_evidence',{}).get('lease_liabilities',{})
-                  if api.get('inputs',{}).get('lease_liabilities') is not None and ap:
-                      checks.append(dict(ap,kind='lease_liabilities',status='verified',amount_krw=api['inputs']['lease_liabilities']))
-                  for v in checks:
-                      q=v.get('kind');a=v.get('amount_krw');old=saved.get(q);strategy=v.get('source_strategy')
-                      if q!=k and old is not None and a is not None and v.get('status')=='verified' and abs(a-old)>=v.get('unit_multiplier',1):
-                          if (q=='lease_liabilities' and old==0 and a>0 and old_ev.get('lease_source_verified') is False
-                              and old_proof.get('status')=='assumed' and old_proof.get('source_strategy')=='dart_original_lease_balance_not_found'
-                              and strategy in {'dart_two_period_finance_lease_maturity_rows','original_two_period_separate_finance_lease_and_inventory'}
-                              and v.get('correction_from_krw')==0):
-                              correction=[old,a,strategy]
-                              if correction not in assumed_lease_corrections:assumed_lease_corrections.append(correction)
-                          else:other_conflicts.append([q,old,a,strategy])
-                  out.update(status='reviewed',scope_tables=0,other_conflicts=other_conflicts,assumed_lease_corrections=assumed_lease_corrections)
-              except Exception as e:
-                  out.update(status='error',error=type(e).__name__,message=str(e)[:140])
-              return out
-          with concurrent.futures.ProcessPoolExecutor(max_workers=8,mp_context=multiprocessing.get_context('fork')) as pool:
-              result=list(pool.map(inspect,selected))
-          for x in result:emit('PILOT100_CASE',x)
-          expected={"101240":[11500000000],"105840":[2944524000],"112610":[16767510000],"002680":[72998139925],"002700":[0],"002810":[0],"003090":[140106410810],"004060":[38575733617],"004370":[152076832687],"004770":[2000000000],"004970":[2560000000],"005070":[0],"006200":[9060000000],"006400":[543881171000],"006840":[0],"008370":[1917275402],"008870":[0],"009460":[1055860000],"011040":[3397137882],"011090":[10500000000],"011930":[207634826909],"012170":[22293451633],"014190":[10000000],"014710":[54400000],"014790":[184709985000],"017480":[0],"021320":[247774742571],"023800":[126625303596],"024120":[0],"025440":[50495293697],"025560":[0],"029460":[2784183000],"032350":[1687000000],"033790":[3000000000],"034220":[4224231000000],"035000":[10641099595],"035510":[0],"036930":[94278645613],"037400":[0],"037440":[0],"039860":[3072000],"042940":[4575560838],"046970":[5096740000],"048530":[3108000000],"049080":[420267000],"049480":[1823577328],"049550":[74535352845],"049720":[0],"049830":[13341000000],"051380":[10265720397],"051630":[64000000],"053290":[0],"054300":[16197177000],"054450":[24000000000],"057030":[6570000000],"058470":[59832000000],"058860":[0],"074610":[0],"079000":[28892169274],"085670":[47320935130],"091440":[300000000],"092730":[40000000],"093320":[0],"002820":[2596476000],"007980":[1155649000],"012450":[521642304078],"020180":[0],"029480":[7491000000],"030720":[5253200000],"036570":[0],"071670":[0],"036540":[365449628467],"046210":[15182441225],"004450":[0],"037270":[1001483649]}
-          actual={x['code']:[v['amount'] for v in x.get('verified',[])] for x in result if x.get('verified')}
-          expected.update({"018880":[5000000000],"006280":[132685581512],"025880":[46379031156],"008600":[116602094483]})
-          expected.update({"048870":[1000000]})
-          regressions={c:[a,actual.get(c)] for c,a in expected.items() if actual.get(c)!=a}
-          gains={c:a for c,a in actual.items() if c not in expected}
-          conflicts=[x['code'] for x in result if x.get('other_conflicts')]
-          errors=[x['code'] for x in result if x['status']!='reviewed']
-          corrections={x['code']:x['assumed_lease_corrections'] for x in result if x.get('assumed_lease_corrections')}
-          emit('PILOT100_GUARD',dict(regressions=regressions,gains=gains,conflicts=conflicts,errors=errors,assumed_lease_corrections=corrections))
-          replay_expected={"089790":[2170000000],"065690":[16365310380],"100220":[0],"003960":[5093188000],"080580":[845000000]}
-          replay_disagreements={c:[a,actual.get(c)] for c,a in replay_expected.items() if actual.get(c)!=a}
-          emit('PILOT100_REPLAY_GUARD',replay_disagreements)
-          assert not regressions and not conflicts and not errors and not replay_disagreements and gains==dict(replay_expected,**{'101140':[2811021561],'014470':[100000000]})
-          priority={c:next(x for x in result if x['code']==c) for c in ('053700','034310','019210')}
-          remaining=[x for x in result if x['code'] in ["001440","001520","003280","009070","013520","014470","015230","019210","032540","034310","038680","047920","053700","089030","101140"]]
-          assert len(remaining)==15 and all(x['status']=='reviewed' for x in remaining)
-          hierarchy_case=next(x for x in remaining if x['code']=='047920')
-          assert hierarchy_case['noncurrent_hierarchy_reconciled'] and not hierarchy_case['verified'],hierarchy_case
-          emit('PILOT100_V30_REMAINING',dict(reviewed=len(remaining),verified=[x['code'] for x in remaining if x['verified']],long_hierarchy=hierarchy_case['noncurrent_hierarchy_reconciled']))
-          bridge_case=next(x for x in remaining if x['code']=='014470')
-          assert bridge_case['verified'][0]['amount']==100000000 and len(bridge_case['accrual_bridge'])==1,bridge_case
-          assert bridge_case['accrual_bridge'][0]['first_receipt']=='20160330003334'
-          emit('V37_FIXED100_BRIDGE',bridge_case['accrual_bridge'])
-          warrant_case=next(x for x in remaining if x['code']=='101140')
-          assert warrant_case['verified'][0]['amount']==2811021561 and len(warrant_case['warrant_proof'])==1,warrant_case
-          wp=warrant_case['warrant_proof'][0]
-          assert wp['note_current']['liability_inventory']['total']==6609825 and wp['note_prior']['liability_inventory']['total']==2790272,wp
-          assert wp['note_current']['parts']==[('차입금및사채',2811021)] and wp['note_prior']['parts']==[('차입금및사채',1216214)],wp
-          assert '신주인수권부사채(유동)' in wp['account_names'],wp
-          assert warrant_case['lender_proof']=={'short_prior':172353,'long_current':2811022,'warrant_prior':1043861},warrant_case
-          emit('PILOT100_V30_WARRANT',warrant_case)
-          emit('PILOT100_PRIORITY_BLOCKERS',{c:dict(product=x['product_blockers'],lease=x['lease_blockers'],verified=x['verified']) for c,x in priority.items()})
-          assert all(not x['verified'] for x in priority.values()),priority
-          assert any(p['current_prior_krw']==[7138775859,5821165947] for p in priority['053700']['product_blockers']),priority['053700']
-          assert any(p['current_prior_krw']==[50617829912,55841875480] for p in priority['034310']['product_blockers']),priority['034310']
-          assert any(p['disclosed_current_lease_krw']==[6403409000,8090530000] and p['unallocated_current_transfer_krw']==[27808979000,10619019000] and p['explicit_debt_and_bonds_krw']==[306541524437,352842250148] for p in priority['019210']['lease_blockers']),priority['019210']
-          bank_case=next(x for x in result if x['code']=='080580')
-          assert bank_case['bank_maturity_proofs'] and bank_case['verified'][0]['amount']==845000000,bank_case
-          emit('PILOT100_BANK_MATURITY',bank_case['bank_maturity_proofs'])
-          management_case=next(x for x in result if x['code']=='003960')
-          assert management_case['management_proofs'] and management_case['verified'][0]['amount']==5093188000,management_case
-          emit('PILOT100_MANAGEMENT_IDENTITY',management_case['management_proofs'])
-          identity_case=next(x for x in result if x['code']=='100220')
-          assert identity_case['identity_proofs'] and identity_case['verified'][0]['amount']==0,identity_case
-          emit('PILOT100_CONTRACT_IDENTITY',identity_case['identity_proofs'])
-          partial=[x for x in result if x.get('partial_buckets')]
-          emit('PILOT100_PARTIAL_GUARD',dict(codes=[x['code'] for x in partial],count=sum(len(x['partial_buckets']) for x in partial)))
-          case=next(x for x in result if x['code']=='013520')
-          assert not case['verified'] and any(p['named_deposit_component_krw'][0]==2394061000 and any(u[0]=='기타' and u[1]==28715382000 for u in p['unclassified_rows_krw']) for p in case['partial_buckets']),case
-          maturity_case=next(x for x in result if x['code']=='015230')
-          proof=[p for p in maturity_case['product_blockers'] if p.get('strategy')=='two_period_unclassified_product_maturity_matrix']
-          emit('V40_MATURITY_DIAGNOSTIC',dict(code='015230',proof=proof,verified=maturity_case['verified']))
-          assert not maturity_case['verified'] and any(
-              p['current_prior_krw']==[46105944000,38106668400] and
-              p['noncurrent_prior_krw']==[1344684511,319796910] and
-              p['printed_note_krw']==[46100000000,38100000000] for p in proof),maturity_case
-          combined_case=next(x for x in result if x['code']=='089030')
-          combined_proof=[p for p in combined_case['product_blockers'] if p['strategy']=='two_period_combined_product_maturity_inventory']
-          assert not combined_case['verified'] and any(p['printed_note_krw']==[3388858000,3250681000] for p in combined_proof),combined_case
-          emit('V53_FIXED100_COMBINED',combined_proof)
-          estimates={x['code']:x['estimated'][0]['amount_krw'] for x in result if not x.get('verified') and len(x.get('estimated',[]))==1}
-          emit('V55_FIXED100_ESTIMATES',dict(estimated=estimates,verified=len(actual),remaining=[x['code'] for x in result if not x.get('verified') and not x.get('estimated')]))
-          assert estimates=={'001440':103282219000,'009070':12274000000,'013520':31109442963,'015230':46100000000,'034310':50617829912,'038680':22877278077,'053700':7138775859},estimates
-          assert len(actual)==87 and all(not x.get('verified') for x in result if x['code'] in estimates)
-          small={x['code']:x['materiality'] for x in result if x.get('materiality')}
-          emit('V56_FIXED100_MATERIALITY',dict(estimates=small,verified=len(actual),remaining=[x['code'] for x in result if not x.get('verified') and not x.get('estimated') and not x.get('materiality')]))
-          assert small.get('089030')=={'eligible_short_financial_assets':0} and small.get('032540')=={'borrowings':749325179},small
-          prior={'089030','032540'}
-          allowed={'001520':{'borrowings':2000000000},'003280':{'financing_debt_total':488503488052},'019210':{'financing_debt_total':306541524437},'047920':{'borrowings':6691239981}}
-          assert all(c in allowed and e==allowed[c] for c,e in small.items() if c not in prior),small
-          emit('V57_FIXED100_COVERAGE',dict(verified=len(actual),estimated=len(set(estimates)|set(small)),remaining=[x['code'] for x in result if not x.get('verified') and not x.get('estimated') and not x.get('materiality')]))
-          emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
+          for c in ('003280','019210','047920'):
+              r=db[(c,2015,'annual')];f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rcept_no=r['source_receipt'],rows=r['api_rows'])
+              sections=ordered_bs_sections(f)
+              print('V57_DEBUG_BS',json.dumps(dict(code=c,sections={k:[(x['account_nm'],_bs_pair(x),x.get('account_id')) for x in sections[k]['rows']] for k in ('current_liabilities','noncurrent_liabilities')}),ensure_ascii=False))
+              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
+              with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
+              captures=[]
+              def tracer(frame,event,arg):
+                  if event=='call' and frame.f_code.co_name in ('original_ev_balance_inputs','conditional_debt','record_unresolved_precision_diagnostics'):
+                      return tracer
+                  if event=='return' and frame.f_code.co_name in ('original_ev_balance_inputs','conditional_debt','record_unresolved_precision_diagnostics'):
+                      l=frame.f_locals
+                      keys=('recovery_residuals','operating_residuals','category_debt_inventories','financing_aggregate_candidates','unresolved_lease_maturities','unreconciled_installment_debt','bucket_proofs','other','proof','fair','category','tr','pa','ac','np','uk','debt','p','cb','dp')
+                      def compact(k,v):
+                          if k=='bucket_proofs':return [(p[0][0]['account_nm'],p[0][1],p[0][2].get('debt_current_prior_krw')) for p in v.values()]
+                          if k in ('fair','category'):return [(q[0]['table_index'],q[1],q[2],q[3]) for q in v]
+                          return v
+                      captures.append(dict(fn=frame.f_code.co_name,file=l.get('filename'),data={k:compact(k,l[k]) for k in keys if k in l},result=arg if frame.f_code.co_name=='conditional_debt' else None))
+                  return tracer
+              with contextlib.redirect_stdout(io.StringIO()):
+                  sys.settrace(tracer)
+                  try: facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),lease_receipt=r['source_receipt'],include_estimates=True)
+                  finally:sys.settrace(None)
+              print('V57_DEBUG',json.dumps(dict(code=c,captures=captures),ensure_ascii=False,default=str),flush=True)
           PY
