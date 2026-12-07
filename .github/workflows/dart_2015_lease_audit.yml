@@ -1,4 +1,4 @@
-name: DART v55 separate short-asset estimates and fixed 100 regression (read only)
+name: DART v56 bounded EV materiality and fixed 100 regression (read only)
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: f7c3b3d063ea7df159e3f77c207af092bd44f1e4
+          ref: be6af8ec99cf5ecee14f94dc958ef7f07ec71b2a
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
           persist-credentials: false
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 2f5eb267b41ea3e54af5fc9b58a317033360855b
+          ref: 6541e2e17fccb3ee06ffac2757d2fde59954aaa1
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: baseline
           persist-credentials: false
@@ -39,36 +39,32 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Test separate estimate and original eight assets
+      - name: Validate conservative 0.05 materiality and actual two originals
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
-          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests.test_estimated_short_asset_separate_and_restricted_fund_subtraction validation.financials.test_smoke.StageTwoBatchRegressionTests.test_estimated_short_asset_does_not_promote_ambiguous_maturity > /tmp/estimate-test.log 2>&1 || (tail -n 40 /tmp/estimate-test.log; exit 1)
-          grep -E '^Ran |^OK$' /tmp/estimate-test.log
+          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests.test_materiality_boundary_keeps_known_amount_and_verified_state validation.financials.test_smoke.StageTwoBatchRegressionTests.test_materiality_combined_residual_budget_and_debt_preservation validation.financials.test_smoke.StageTwoBatchRegressionTests.test_materiality_ttm_requires_same_scope_earlier_receipts validation.financials.test_smoke.StageTwoBatchRegressionTests.test_disposal_pending_inventory_diagnostic_reconciles_other_liabilities validation.financials.test_smoke.StageTwoBatchRegressionTests.test_combined_product_maturity_inventory_never_approves_unallocated_balance > /tmp/materiality.log 2>&1 || (tail -n 45 /tmp/materiality.log; exit 1)
+          grep -E '^Ran |^OK$' /tmp/materiality.log
           python - <<'PY'
-          import gzip,pickle,json,io,contextlib,os,urllib.parse,urllib.request,concurrent.futures
-          from collectors.financial.collect_inputs import original_ev_balance_inputs,estimated_short_asset_input
+          import gzip,pickle,json,copy,contextlib,io,os,urllib.parse,urllib.request
+          from collectors.financial.collect_inputs import original_ev_balance_inputs,apply_small_ev_residual_estimates
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          expected={'001440':103282219000,'009070':12274000000,'013520':31109442963,'015230':46100000000,'034310':50617829912,'038680':22877278077,'053700':7138775859,'089030':None}
-          def inspect(c):
-              r=db[(c,2015,'annual')]
+          expected={'089030':('eligible_short_financial_assets',0),'032540':('borrowings',749325179)}
+          for c,(field,want) in expected.items():
+              r=copy.deepcopy(db[(c,2015,'annual')])
               f=dict(ticker=c,year=2015,report='annual',fs_div=r['scope'],rcept_no=r['source_receipt'],rows=r['api_rows'])
               url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-              with urllib.request.urlopen(url,timeout=80) as response: body=response.read(32*1024*1024+1)
+              with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
               log=io.StringIO()
               with contextlib.redirect_stdout(log):
                   facts=original_ev_balance_inputs(body,f,r.get('original_owner_rows',[]),lease_receipt=r['source_receipt'],include_estimates=True)
-              assert not any(v['kind']=='eligible_short_financial_assets' and v.get('status')=='verified' for v in facts)
-              v=estimated_short_asset_input(facts,f)
-              out=dict(code=c,receipt=r['source_receipt'],estimate=v)
-              return out
-          # Capture each original's stdout sequentially to keep evidence separate.
-          results=[inspect(c) for c in expected]
-          for x in results: print('V55_ASSET_CASE',json.dumps(x,ensure_ascii=False,default=str,separators=(',',':')),flush=True)
-          actual={x['code']:x['estimate']['amount_krw'] if x['estimate'] else None for x in results}
-          print('V55_ESTIMATE_TARGET',json.dumps(dict(expected=expected,actual=actual),ensure_ascii=False),flush=True)
-          assert actual==expected,actual
+                  bounds=[v for v in facts if v.get('kind')=='ev_residual_bound']
+                  apply_small_ev_residual_estimates(r,bounds)
+              print('V56_TARGET',json.dumps(dict(code=c,field=field,bounds=bounds,ev=r['ev_inputs'],op=r['ratio_inputs'].get('operating_profit'),da=r['da_inputs']),ensure_ascii=False,default=str),flush=True)
+              assert not any(v.get('kind')==field and v.get('status')=='verified' for v in facts)
+              assert r['ev_inputs']['values'][field] is None
+              assert r['ev_inputs'].get('estimated_values',{}).get(field)==want,(c,bounds,r['ev_inputs'])
           PY
       - name: Compare full 2015 API-only balance extraction and regression tests
         run: |
@@ -129,11 +125,11 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import collections,concurrent.futures,contextlib,gzip,io,json,multiprocessing,os,pickle,re,urllib.parse,urllib.request
+          import collections,concurrent.futures,contextlib,copy,gzip,io,json,multiprocessing,os,pickle,re,urllib.parse,urllib.request
           from analysis.financials.ev_ebitda_ttm import ordered_bs_sections,_legacy_bs_top_rows,_bs_pair,_complete_direct_bs_debt,_complete_direct_bs_asset_buckets,audited_ev_inputs_from_database
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence,parse_amount,UNIT_MULTIPLIERS
           from analysis.financials.coverage_core import normalized
-          from collectors.financial.collect_inputs import original_ev_balance_inputs
+          from collectors.financial.collect_inputs import original_ev_balance_inputs,apply_small_ev_residual_estimates
           C=collections.Counter
           A='eligible_short_financial_assets';D='borrowings'
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
@@ -184,6 +180,15 @@ jobs:
                   value=api.get('inputs',{}).get(k)
                   if value is not None:
                       out['verified']=[dict(amount=value,strategy=api.get('balance_evidence',{}).get(k,{}).get('source_strategy','dart_api'))]
+                  out['materiality']={}
+                  if not out['verified']:
+                      rec=copy.deepcopy(r)
+                      bounds=[v for v in allfacts if v.get('kind')=='ev_residual_bound']
+                      with contextlib.redirect_stdout(io.StringIO()):
+                          apply_small_ev_residual_estimates(rec,bounds)
+                      out['materiality']=rec['ev_inputs'].get('estimated_values',{})
+                      out['materiality_bounds']=[dict(field=b['field'],known=b['known_amount_krw'],upper=b['max_unresolved_krw']) for b in bounds]
+                      out['materiality_evidence']={key:rec['ev_inputs'][key] for key in ('estimated_asset_evidence','estimated_debt_evidence') if key in rec['ev_inputs'] and rec['ev_inputs'][key].get('source_strategy')=='bounded_immaterial_ev_residual_zero'}
                   saved=r.get('ev_inputs',{}).get('values') or {}
                   other_conflicts=[];assumed_lease_corrections=[]
                   old_ev=r.get('ev_inputs',{});old_proof=(old_ev.get('balance_evidence') or {}).get('lease_liabilities',{})
@@ -273,5 +278,8 @@ jobs:
           emit('V55_FIXED100_ESTIMATES',dict(estimated=estimates,verified=len(actual),remaining=[x['code'] for x in result if not x.get('verified') and not x.get('estimated')]))
           assert estimates=={'001440':103282219000,'009070':12274000000,'013520':31109442963,'015230':46100000000,'034310':50617829912,'038680':22877278077,'053700':7138775859},estimates
           assert len(actual)==87 and all(not x.get('verified') for x in result if x['code'] in estimates)
+          small={x['code']:x['materiality'] for x in result if x.get('materiality')}
+          emit('V56_FIXED100_MATERIALITY',dict(estimates=small,verified=len(actual),remaining=[x['code'] for x in result if not x.get('verified') and not x.get('estimated') and not x.get('materiality')]))
+          assert small=={'089030':{'eligible_short_financial_assets':0},'032540':{'borrowings':749325179}},small
           emit('PILOT100_RESULT',dict(counts=C(x['status'] for x in result),verified=C(x['field'] for x in result if x.get('verified')),scope_tables=sum(x.get('scope_tables',0) for x in result),codes=[(x['code'],x['field'],x['status']) for x in result]))
           PY
