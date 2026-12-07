@@ -1,4 +1,4 @@
-name: Start 2015 Stage 2 full-year collection (one-time)
+name: Enable and start 2015 Stage 2 collection (one-time)
 on:
   push:
     branches:
@@ -10,15 +10,16 @@ permissions:
   actions: write
 jobs:
   dispatch:
-    if: github.event.head_commit.message == 'Start 2015 Stage 2 full-year collection with v57'
+    if: github.event.head_commit.message == 'Enable Stage 2 and start 2015 full-year collection'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Dispatch existing production workflow
+      - name: Enable and dispatch existing production workflow
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          gh workflow enable financial_inputs.yml --repo "$GITHUB_REPOSITORY"
           gh workflow run financial_inputs.yml --repo "$GITHUB_REPOSITORY" --ref main \
             -f stock_code= -f batch_index=0 -f batch_size=25 -f batch_count=4 \
             -f retry_incomplete_only=true -f continue_year=true -f universe_sha256= \
