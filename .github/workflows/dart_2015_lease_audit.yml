@@ -39,26 +39,21 @@ jobs:
             collectors/financial
             collectors/dart
           sparse-checkout-cone-mode: false
-      - name: Inspect remaining original liability notes
+      - name: Inspect adjacent operating liability breakdown
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python - <<'PY'
-          import gzip,pickle,json,os,urllib.parse,urllib.request,re
+          import gzip,pickle,json,os,urllib.parse,urllib.request
           from analysis.financials.dart_original_extractor import TableParser,original_zip_texts,table_unit_evidence
           db=pickle.load(gzip.open('data/financial_inputs/2015.pkl.gz','rb'))
-          for c in ('003280','019210'):
-              r=db[(c,2015,'annual')]
-              url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
-              with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
-              for fn,raw in original_zip_texts(body):
-                  p=TableParser();p.feed(raw)
-                  for t in p.tables:
-                      if t.get('nested') or t.get('document_scope')!=r['scope']:continue
-                      rows=[[x['text'] for x in row] for row in t['rows']]
-                      txt=json.dumps(rows,ensure_ascii=False)
-                      ctx=t.get('local_unit_context') or ''
-                      if re.search(r'3,598,83[34]|2,704,24[56]|64,551|637,810|639,246|당기손익인식금융부채|기타유동부채',txt+ctx) and len(txt)<18000:
-                          print('V57_NOTE',json.dumps(dict(code=c,file=fn,i=t['table_index'],unit=table_unit_evidence(t),local=ctx[:2000],rows=rows),ensure_ascii=False))
+          r=db[('003280',2015,'annual')]
+          url='https://opendart.fss.or.kr/api/document.xml?'+urllib.parse.urlencode(dict(crtfc_key=os.environ['DART_API_KEY'],rcept_no=r['source_receipt']))
+          with urllib.request.urlopen(url,timeout=80) as response:body=response.read(32*1024*1024+1)
+          for fn,raw in original_zip_texts(body):
+              p=TableParser();p.feed(raw)
+              for t in p.tables:
+                  if t.get('document_scope')=='CFS' and t['table_index'] in (85,86,217,218):
+                      print('V57_ADJ',json.dumps(dict(file=fn,i=t['table_index'],unit=table_unit_evidence(t),local=t.get('local_unit_context'),rows=[[x['text'] for x in row] for row in t['rows']]),ensure_ascii=False))
           PY
