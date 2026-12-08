@@ -1,4 +1,4 @@
-name: Stage 2 v71 nested primary debt comparison (read only)
+name: Stage 2 v71 debt comparison retry (read only)
 on:
   push:
     branches: [audit-2015-lease-original-20261128]
