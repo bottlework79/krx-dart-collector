@@ -9,6 +9,12 @@ on:
         type: choice
         options: [smoke, full]
         default: smoke
+      target:
+        description: 'ev: financial assets and debt; ebitda: unverified annual EBITDA'
+        required: true
+        type: choice
+        options: [ev, ebitda]
+        default: ev
   push:
     branches: [main]
     paths: ['.github/workflows/financial_stage2_audit.yml']
@@ -62,6 +68,7 @@ jobs:
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          STAGE2_AUDIT_TARGET: ${{ inputs.target || 'ev' }}
           MODE: ${{ inputs.mode || (github.event.head_commit.message == 'Run private Stage 2 audit (full)' && 'full' || 'smoke') }}
           GROUP: ${{ matrix.group }}
         run: |
