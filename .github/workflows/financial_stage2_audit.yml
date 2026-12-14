@@ -1,0 +1,136 @@
+name: Stage 2 Private Financial Audit (public runner)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'smoke: regression + one group; full: all groups'
+        required: true
+        type: choice
+        options: [smoke, full]
+        default: smoke
+  push:
+    branches: [main]
+    paths: ['.github/workflows/financial_stage2_audit.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stage2-private-audit-public-runner
+  cancel-in-progress: false
+
+env:
+  PRIVATE_BRANCH: audit-stage2-2015-v94-20261212
+
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Enable public runner for private Stage 2 audit (smoke)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        group: [0, 1, 2]
+    steps:
+      - name: Check execution mode
+        id: plan
+        env:
+          MODE: ${{ inputs.mode || 'smoke' }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == full || "$GROUP" == 0 ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout trusted private audit branch
+        if: steps.plan.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: audit-stage2-2015-v94-20261212
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: true
+          fetch-depth: 1
+      - name: Run private validation without public output
+        if: steps.plan.outputs.enabled == 'true'
+        id: audit
+        working-directory: private
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          MODE: ${{ inputs.mode || 'smoke' }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          umask 077
+          report="$RUNNER_TEMP/stage2-report"
+          mkdir -p "$report"
+          git rev-parse HEAD > "$report/source_commit.txt"
+          status=0
+          # Run regression once per full execution, rather than in every shard.
+          if [[ "$GROUP" == 0 ]]; then
+            if ! python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > "$report/regression.log" 2>&1; then
+              status=1
+            fi
+          fi
+          if [[ -z "$DART_API_KEY" ]]; then
+            status=1
+          elif (( status == 0 )); then
+            if [[ "$MODE" == full ]]; then
+              for (( shard=GROUP; shard<32; shard+=3 )); do
+                if ! SHARD="$shard" python -m validation.financials.stage2_audit > "$report/shard-$shard.log" 2>&1; then
+                  status=1
+                fi
+              done
+            else
+              if ! SHARD=0 python -m validation.financials.stage2_audit > "$report/shard-0.log" 2>&1; then
+                status=1
+              fi
+            fi
+          fi
+          printf '%s\n' "$status" > "$report/exit_status.txt"
+          # Do not print private source, data, diagnostics, exceptions or paths.
+          echo "Private validation step finished; report will be saved privately."
+      - name: Save report only in the private audit branch
+        if: always() && steps.plan.outputs.enabled == 'true' && steps.audit.outcome != 'skipped'
+        working-directory: private
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          umask 077
+          report="$RUNNER_TEMP/stage2-report"
+          test -f "$report/exit_status.txt"
+          dest="data/validation/stage2_audit/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/group-$GROUP"
+          mkdir -p "$dest"
+          cp "$report/"* "$dest/"
+          # Only audit reports are staged. Never write to private main or public git.
+          if ! (
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -- "$dest"
+            git commit -m "Save private Stage 2 audit report $GITHUB_RUN_ID group $GROUP"
+            # The shallow private checkout can be deepened on demand for a safe rebase.
+            for attempt in 1 2 3 4 5 6; do
+              git fetch --deepen=30 origin "$PRIVATE_BRANCH" || exit 1
+              git rebase FETCH_HEAD || { git rebase --abort; exit 1; }
+              if git push origin HEAD:"$PRIVATE_BRANCH"; then exit 0; fi
+              sleep "$((attempt*3))"
+            done
+            exit 1
+          ) > "$RUNNER_TEMP/stage2-private-save.log" 2>&1; then
+            echo "::error::Private audit report could not be saved."
+            exit 1
+          fi
+          if [[ "$(cat "$report/exit_status.txt")" != 0 ]]; then
+            echo "::error::Private validation failed; inspect the private report."
+            exit 1
+          fi
+          echo "Private audit report saved successfully."
+      - name: Remove temporary private reports
+        if: always() && steps.plan.outputs.enabled == 'true'
+        run: rm -rf "$RUNNER_TEMP/stage2-report" "$RUNNER_TEMP/stage2-private-save.log"
