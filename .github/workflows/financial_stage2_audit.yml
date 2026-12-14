@@ -25,7 +25,7 @@ env:
 
 jobs:
   audit:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Enable public runner for private Stage 2 audit (smoke)'
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Run private Stage 2 audit (full)' || github.event.head_commit.message == 'Run private Stage 2 audit (smoke)'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -37,7 +37,7 @@ jobs:
       - name: Check execution mode
         id: plan
         env:
-          MODE: ${{ inputs.mode || 'smoke' }}
+          MODE: ${{ inputs.mode || (github.event.head_commit.message == 'Run private Stage 2 audit (full)' && 'full' || 'smoke') }}
           GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
@@ -62,7 +62,7 @@ jobs:
         working-directory: private
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-          MODE: ${{ inputs.mode || 'smoke' }}
+          MODE: ${{ inputs.mode || (github.event.head_commit.message == 'Run private Stage 2 audit (full)' && 'full' || 'smoke') }}
           GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
