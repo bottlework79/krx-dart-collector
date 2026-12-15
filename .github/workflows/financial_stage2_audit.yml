@@ -91,6 +91,9 @@ jobs:
           fi
           if [[ -z "$DART_API_KEY" ]]; then
             status=1
+          elif [[ -n "$STAGE2_AUDIT_FOCUS" ]] && ! grep -q 'STAGE2_AUDIT_FOCUS' validation/financials/stage2_audit.py; then
+            echo "The checked-out private audit revision does not support focused groups." > "$report/focus_status.txt"
+            status=1
           elif (( status == 0 )); then
             shards=32
             if [[ -n "$STAGE2_AUDIT_FOCUS" ]]; then
