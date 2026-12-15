@@ -15,6 +15,10 @@ on:
         type: choice
         options: [ev, ebitda]
         default: ev
+      focus:
+        description: 'Optional validation group. Leave blank for the standard cohort.'
+        required: false
+        type: string
   push:
     branches: [main]
     paths: ['.github/workflows/financial_stage2_audit.yml']
@@ -69,6 +73,7 @@ jobs:
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           STAGE2_AUDIT_TARGET: ${{ inputs.target || 'ev' }}
+          STAGE2_AUDIT_FOCUS: ${{ inputs.focus }}
           MODE: ${{ inputs.mode || (github.event.head_commit.message == 'Run private Stage 2 audit (full)' && 'full' || 'smoke') }}
           GROUP: ${{ matrix.group }}
         run: |
@@ -87,8 +92,13 @@ jobs:
           if [[ -z "$DART_API_KEY" ]]; then
             status=1
           elif (( status == 0 )); then
+            shards=32
+            if [[ -n "$STAGE2_AUDIT_FOCUS" ]]; then
+              shards=3
+            fi
+            export STAGE2_AUDIT_MODE="$MODE" STAGE2_AUDIT_SHARDS="$shards"
             if [[ "$MODE" == full ]]; then
-              for (( shard=GROUP; shard<32; shard+=3 )); do
+              for (( shard=GROUP; shard<shards; shard+=3 )); do
                 if ! SHARD="$shard" python -m validation.financials.stage2_audit > "$report/shard-$shard.log" 2>&1; then
                   status=1
                 fi
