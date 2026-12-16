@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   investor-history:
-    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
+    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_SAMSUNG_TEST'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -85,14 +85,20 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            if [ "$BOOTSTRAP_MESSAGE" != "RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120" ]; then
+            if [ "$BOOTSTRAP_MESSAGE" = "RUN_KIS_INVESTOR_SAMSUNG_TEST" ]; then
+              mode=batch
+              year=2010
+              count=1
+              codes="005930"
+            elif [ "$BOOTSTRAP_MESSAGE" != "RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120" ]; then
               echo "::error::Unknown investor history bootstrap trigger"
               exit 1
+            else
+              mode=auto
+              year=2010
+              count=100
+              codes=""
             fi
-            mode=auto
-            year=2010
-            count=100
-            codes=""
           elif [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             mode=auto
             year=2010
