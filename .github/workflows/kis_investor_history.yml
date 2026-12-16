@@ -1,5 +1,5 @@
 name: KIS 수급 데이터
-run-name: ${{ (github.event_name == 'push' && github.event.before == '745c466f0d6ca70d349a3740a7775837af08cc1e' && github.run_attempt == '1' && github.event.head_commit.message == '기존 수급 수집기 2010년 미수집 100종목 속도 및 저장 검증') && 'KIS 수급 100종목 속도 및 저장 검증' || github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증') }}
+run-name: ${{ github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증') }}
 
 on:
   push:
@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   investor-history:
-    if: (github.event_name == 'push' && github.event.before == '745c466f0d6ca70d349a3740a7775837af08cc1e' && github.run_attempt == '1' && github.event.head_commit.message == '기존 수급 수집기 2010년 미수집 100종목 속도 및 저장 검증') || (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
+    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -104,13 +104,7 @@ jobs:
           codes="${CODES:-}"
           extra=()
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if [ "$BOOTSTRAP_MESSAGE" = '기존 수급 수집기 2010년 미수집 100종목 속도 및 저장 검증' ]; then
-              mode=batch
-              year=2010
-              count=100
-              codes=""
-              extra+=(--require-complete)
-            elif [ "$BOOTSTRAP_MESSAGE" != RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120 ]; then
+            if [ "$BOOTSTRAP_MESSAGE" != RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120 ]; then
               exit 1
             fi
           fi
