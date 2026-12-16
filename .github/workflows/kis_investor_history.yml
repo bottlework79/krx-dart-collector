@@ -1,5 +1,5 @@
 name: KIS 수급 데이터
-run-name: ${{ (inputs.mode == 'detail-all' || (github.event_name == 'push' && github.run_attempt == '1' && github.event.before == '6406cf6cd12b43509f1dbf2d690917d2f9f8f801' && github.event.head_commit.message == 'KIS 2010~2023년 전 종목 세부 수급 수집 시작')) && 'KIS 전 종목 세부 수급 수집' || (github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'detail-pilot' && 'KIS 지정 종목 세부 수급 수집' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증'))) }}
+run-name: ${{ inputs.mode == 'detail-all' && 'KIS 전 종목 세부 수급 수집' || (github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'detail-pilot' && 'KIS 지정 종목 세부 수급 수집' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증'))) }}
 
 on:
   push:
@@ -334,7 +334,7 @@ jobs:
           fi
 
   investor-market:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'detail-all') || (github.event_name == 'push' && github.run_attempt == '1' && github.event.before == '6406cf6cd12b43509f1dbf2d690917d2f9f8f801' && github.event.head_commit.message == 'KIS 2010~2023년 전 종목 세부 수급 수집 시작')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'detail-all'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -342,7 +342,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: ${{ github.event_name == 'push' && 'd39d4161f014c5cb20a6a9aaa6d78bd92e6533ee' || 'main' }}
+          ref: main
           path: private
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           sparse-checkout-cone-mode: false
