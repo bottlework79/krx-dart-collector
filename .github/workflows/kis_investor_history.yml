@@ -213,3 +213,5 @@ jobs:
             -f mode=auto -f year=2010 -f max_codes=100
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
 
+
+# Regression checkpoint after obsolete collector cleanup.
