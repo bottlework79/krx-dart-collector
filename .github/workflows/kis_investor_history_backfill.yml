@@ -212,7 +212,7 @@ jobs:
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
 
   investor-detail:
-    if: (github.event_name == 'workflow_dispatch' && inputs.mode == 'detail-pilot' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.run_attempt == '1' && github.event.head_commit.message == 'Collect bounded daily KIS investor details for the private pilot')
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode == 'detail-pilot' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.run_attempt == '1' && github.event.head_commit.message == 'Check saved private investor details against daily trading volumes')
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -222,7 +222,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: ${{ github.event_name == 'push' && 'f9f8aa51c5b87839d3e0aa2c7852f4232f34070a' || 'main' }}
+          ref: ${{ github.event_name == 'push' && 'd52fa5bce312cf82433694e5ef760c11e182994a' || 'main' }}
           path: private
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           sparse-checkout-cone-mode: false
@@ -232,6 +232,8 @@ jobs:
             /collectors/price/kis_investor_*.py
             /analysis/ml/kis_investor_history_probe.py
             /research/trend_change/configs/pilot.json
+            /research/trend_change/datasets/audit.py
+            /research/trend_change/results/pilot_detail_audit.json
             /research/trend_change/datasets/investor_detail_probe.py
             /research/trend_change/tests/test_investor_detail_probe.py
             /validation/ml/test_kis_investor_history_probe.py
@@ -257,6 +259,7 @@ jobs:
             research.trend_change.tests.test_investor_detail_probe \
             validation.prices.test_kis_investor_detail >/dev/null 2>&1
       - name: Collect private daily details in bounded groups and preserve checkpoints
+        if: github.event_name == 'workflow_dispatch'
         working-directory: private
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
@@ -290,6 +293,24 @@ jobs:
             if (( status != 0 )); then exit "$status"; fi
           done
           python -c 'import json,os,sys; r=json.load(open(sys.argv[1])); sys.exit(not (r["status"]=="complete" and len(r["years"])==14 and all(v["run_id"]==os.environ["GITHUB_RUN_ID"] for v in r["years"].values())))' "$root/reports/summary.json" >/dev/null 2>&1
+      - name: Verify saved fields against trading volumes offline
+        working-directory: private
+        run: |
+          set -euo pipefail
+          report=research/trend_change/results/pilot_detail_audit.json
+          python -m research.trend_change.datasets.audit --detail-pilot --output "$report" >/dev/null 2>&1
+          test -s "$report"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --sparse -- "$report" >/dev/null 2>&1
+          if ! git diff --cached --quiet; then
+            git commit -m 'Verify private pilot dates, zero flows and KIS trading volume' >/dev/null 2>&1
+            if ! git push origin HEAD:main >/dev/null 2>&1; then
+              git fetch origin main >/dev/null 2>&1
+              git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1
+              git push origin HEAD:main >/dev/null 2>&1
+            fi
+          fi
 
 # Fail closed: token/API errors, non-progress, bad quality, failed PRIVATE push,
 # missing historical KIS price source, or failed dispatch halt the immediate chain.
