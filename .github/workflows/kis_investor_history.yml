@@ -93,6 +93,7 @@ jobs:
           YEAR: ${{ inputs.year }}
           MAX_CODES: ${{ inputs.max_codes }}
           CODES: ${{ inputs.codes }}
+          PREVIOUS_COMMIT: ${{ github.event.before }}
           BOOTSTRAP_MESSAGE: ${{ github.event.head_commit.message }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
@@ -144,6 +145,24 @@ jobs:
             "/data/kis_investor_history/reports/quality_$match.json" \
             '/data/kis_investor_history/reports/last_auto_batch.json' |
               git sparse-checkout add --stdin >/dev/null 2>&1
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$PREVIOUS_COMMIT" = "42cb3267d22c59dbff040ff60ebe32795e20c306" ]; then
+            # One-time recovery. Retry only the failed requests from this exact checkpoint.
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            test "$(git rev-parse HEAD)" = "c16341f7259a34c20471348e964704b7a9b8a195"
+            retry_codes="$(jq -er '[.symbols | to_entries[] |
+              select(.value.status == "error" and .value.error_type == "ProviderFailure"
+                and .value.detail_attempt_count == 1) | .key] | sort |
+              if length == 5 and all(.[]; test("^[0-9]{6}$")) then join(",")
+              else error("Unexpected restart checkpoint") end' data/kis_investor_history/manifests/market_2014.json)"
+            python -m collectors.price.kis_investor_history \
+              --mode batch --year 2014 --max-codes 5 --codes "$retry_codes" \
+              --workers 5 --sleep-seconds 0.11 --require-complete >"$RUNNER_TEMP/kis_retry.log" 2>&1 || {
+                echo "::error::KIS checkpoint retry did not pass validation"
+                exit 1
+              }
+            echo KIS_CHECKPOINT_RETRY_VERIFIED=true
+            count=95
+          fi
           if [ -n "$codes" ]; then extra+=(--codes "$codes"); fi
           python -m collectors.price.kis_investor_history \
             --mode "$mode" --year "$year" --max-codes "$count" \
