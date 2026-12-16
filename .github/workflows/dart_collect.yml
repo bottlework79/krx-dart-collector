@@ -229,12 +229,12 @@ jobs:
           PY
             )
             if [[ "${next[0]}" != "true" ]]; then
-              echo "STAGE1_BACKFILL_LATEST_MATURE_PERIOD_REACHED year=$YEAR report=$REPORT"
+              echo "STAGE1_HISTORY_LATEST_MATURE_PERIOD_REACHED year=$YEAR report=$REPORT"
               exit 0
             fi
             YEAR="${next[1]}"
             REPORT="${next[2]}"
-            echo "STAGE1_BACKFILL_ADVANCE year=$YEAR report=$REPORT"
+            echo "STAGE1_HISTORY_ADVANCE year=$YEAR report=$REPORT"
           fi
           next_limit=""
           if [[ "$STAGE1_AUTO_CHAIN_TRIAL" == "true" ]]; then

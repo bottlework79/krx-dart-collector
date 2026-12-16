@@ -1,4 +1,4 @@
-name: Historical KRX 2010-2014 Backfill (As-Of Universe)
+name: KRX 2010~2014 과거 주가 수동 복구
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
         type: boolean
         required: false
         default: false
-  # Archive completed: manual recovery only; no recurring or push-triggered backfill.
+  # Archive completed: manual recovery only; no automatic collection.
 
 permissions:
   contents: read
@@ -45,18 +45,18 @@ jobs:
       - name: Test as-of-date collection, as-of universe and isolated migration
         working-directory: private
         run: |
-          python -m unittest validation.prices.test_historical_backfill -v
+          python -m unittest validation.prices.test_krx_historical_prices -v
       - name: Migrate first 2010 historic shard out of live price partition glob
         working-directory: private
         run: |
-          python -m collectors.price.historical_backfill --mode migrate
+          python -m collectors.price.krx_historical_prices --mode migrate
       - name: Probe authenticated official KRX historical data (both markets, 2010 & 2014)
         working-directory: private
         env:
           KRX_API_KEY: ${{ secrets.KRX_API_KEY }}
         run: |
-          python -m collectors.price.historical_backfill --mode probe
-      - name: Backfill strictly pre-2015 shards with historical as-of universe
+          python -m collectors.price.krx_historical_prices --mode probe
+      - name: 당시 상장 종목 기준으로 2010~2014년 과거 주가 복구
         if: ${{ inputs.probe_only != true }}
         working-directory: private
         shell: bash
@@ -70,8 +70,8 @@ jobs:
             echo "::error::max_days must be between 1 and 1500"
             exit 1
           fi
-          python -m collectors.price.historical_backfill \
-            --mode backfill --max-days "$days"
+          python -m collectors.price.krx_historical_prices \
+            --mode restore --max-days "$days"
       - name: Commit only 2010-2014 historical KRX annual shards & manifest privately
         if: ${{ success() && inputs.probe_only != true }}
         working-directory: private

@@ -1,17 +1,18 @@
-name: KIS수급 데이터
+name: KIS 수급 데이터
+run-name: ${{ github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'detail-pilot' && 'KIS 지정 종목 세부 수급 수집' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증')) }}
 
 on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/kis_investor_history_backfill.yml'
+      - '.github/workflows/kis_investor_history.yml'
   workflow_dispatch:
     inputs:
       mode:
         type: choice
         options: [auto, batch, plan, quality, pilot, detail-pilot]
         default: auto
-        description: "auto=oldest pending; detail-pilot=fixed private sample 2010..2023, no chaining"
+        description: "auto 누락분 보완, detail-pilot 지정 종목의 2010~2023년 세부 수급 수집"
         required: true
       year:
         type: number
@@ -66,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m unittest \
-            validation.prices.test_kis_investor_history_backfill \
+            validation.prices.test_kis_investor_history \
             validation.prices.test_kis_investor_history_chain \
             validation.ml.test_kis_investor_history_probe -v
       - name: KIS수급 데이터 수집 및 품질 검사
@@ -121,29 +122,29 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "KIS_INVESTOR_HISTORY_MODE=$mode year=$year batch_limit=$count"
           if [ "$mode" = pilot ]; then
-            python -m collectors.price.kis_investor_history_backfill \
+            python -m collectors.price.kis_investor_history \
               --mode batch --year 2010 --max-codes 2 \
               --codes 000020,005930 --sleep-seconds 1.0
           elif [ "$mode" = auto ]; then
-            python -m collectors.price.kis_investor_history_backfill \
+            python -m collectors.price.kis_investor_history \
               --mode auto --max-codes "$count" --sleep-seconds 1.0
           elif [ "$mode" = batch ]; then
             if [ -n "$codes" ]; then
-              python -m collectors.price.kis_investor_history_backfill \
+              python -m collectors.price.kis_investor_history \
                 --mode batch --year "$year" --max-codes "$count" \
                 --codes "$codes" --sleep-seconds 1.0
             else
-              python -m collectors.price.kis_investor_history_backfill \
+              python -m collectors.price.kis_investor_history \
                 --mode batch --year "$year" --max-codes "$count" \
                 --sleep-seconds 1.0
             fi
           elif [ "$mode" = plan ]; then
-            python -m collectors.price.kis_investor_history_backfill --mode plan
+            python -m collectors.price.kis_investor_history --mode plan
           elif [ "$mode" = quality ]; then
-            python -m collectors.price.kis_investor_history_backfill \
+            python -m collectors.price.kis_investor_history \
               --mode quality --year "$year"
           else
-            echo "::error::Unsupported investor historical backfill mode"
+            echo "::error::Unsupported investor history mode"
             exit 1
           fi
       - name: Save private per-stock checkpoints even after collector failure
@@ -206,7 +207,7 @@ jobs:
           # Trigger only after successful current KIS call, quality QA, and
           # successful PRIVATE shard/manifest commit. No fixed 4/20-run cap:
           # keep progressing until no eligible code-years remain.
-          gh workflow run kis_investor_history_backfill.yml \
+          gh workflow run kis_investor_history.yml \
             --repo "$GITHUB_REPOSITORY" --ref main \
             -f mode=auto -f year=2010 -f max_codes=100
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
@@ -228,10 +229,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /collectors/price/kis_client.py
-            /collectors/price/kis_adjusted_backfill.py
+            /collectors/price/kis_adjusted_history.py
             /collectors/price/kis_investor_*.py
             /analysis/ml/kis_investor_history_probe.py
             /research/trend_change/configs/pilot.json
+            /research/trend_change/datasets/audit.py
+            /research/trend_change/results/pilot_detail_audit.json
             /research/trend_change/datasets/investor_detail_probe.py
             /research/trend_change/tests/test_investor_detail_probe.py
             /validation/ml/test_kis_investor_history_probe.py
@@ -251,7 +254,7 @@ jobs:
           set -euo pipefail
           python -m pip install -q pandas numpy requests cryptography
           python -m unittest \
-            validation.prices.test_kis_investor_history_backfill \
+            validation.prices.test_kis_investor_history \
             validation.prices.test_kis_investor_history_chain \
             validation.ml.test_kis_investor_history_probe \
             research.trend_change.tests.test_investor_detail_probe \
@@ -282,7 +285,7 @@ jobs:
           }
           for year in {2010..2023}; do
             status=0
-            python -m collectors.price.kis_investor_history_backfill \
+            python -m collectors.price.kis_investor_history \
               --mode detail-pilot --year "$year" --sleep-seconds 0.30 >/dev/null 2>&1 || status=$?
             if (( status != 0 || year == 2010 || year == 2014 || year == 2018 || year == 2023 )); then
               save_private_checkpoint >/dev/null 2>&1
@@ -290,67 +293,24 @@ jobs:
             if (( status != 0 )); then exit "$status"; fi
           done
           python -c 'import json,os,sys; r=json.load(open(sys.argv[1])); sys.exit(not (r["status"]=="complete" and len(r["years"])==14 and all(v["run_id"]==os.environ["GITHUB_RUN_ID"] for v in r["years"].values())))' "$root/reports/summary.json" >/dev/null 2>&1
-
-  collection-checks:
-    if: github.event_name == 'push' && github.run_attempt == '1' && github.event.head_commit.message == '주가 및 수급 수집 명칭 변경 회귀 검사'
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out candidate modules without market data
-        uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: c04d200625d1908cbe30bb1f261befb277ae39a0
-          path: private
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /config.py
-            /collectors/price/
-            /analysis/ml/*.py
-            /analysis/financials/stage1_period_sequence.py
-            /research/trend_change/configs/pilot.json
-            /research/trend_change/datasets/*.py
-            /research/trend_change/tests/*.py
-            /validation/prices/*.py
-            /validation/ml/*.py
-            /validation/financials/test_stage1_period_sequence.py
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install dependencies for offline tests
-        run: python -m pip install -q pandas numpy finance-datareader requests cryptography scikit-learn joblib pyarrow
-      - name: Run price, investor and interface checks using fixtures
+      - name: Verify saved fields against trading volumes offline
         working-directory: private
         run: |
           set -euo pipefail
-          test ! -d data
-          python -m unittest \
-            research.trend_change.tests.test_investor_detail_probe \
-            validation.financials.test_stage1_period_sequence \
-            validation.ml.test_kis_full_universe_v2 \
-            validation.ml.test_kis_full_universe_v2_samples \
-            validation.ml.test_kis_input_readiness \
-            validation.ml.test_kis_investor_history_probe \
-            validation.ml.test_unified_kis_key_audit \
-            validation.ml.test_unified_kis_training \
-            validation.prices.test_kis_adjusted_history \
-            validation.prices.test_kis_adjusted_sync \
-            validation.prices.test_kis_client \
-            validation.prices.test_kis_investor_detail \
-            validation.prices.test_kis_investor_flow \
-            validation.prices.test_kis_investor_history \
-            validation.prices.test_kis_investor_history_chain \
-            validation.prices.test_kis_investor_history_status \
-            validation.prices.test_kis_quality_scheduler \
-            validation.prices.test_krx_historical_prices >"$RUNNER_TEMP/checks.log" 2>&1 || {
-              grep -E '^(Ran [0-9]+ tests|FAILED \()' "$RUNNER_TEMP/checks.log" || true
-              exit 1
-            }
-          grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/checks.log"
+          report=research/trend_change/results/pilot_detail_audit.json
+          python -m research.trend_change.datasets.audit --detail-pilot --output "$report" >/dev/null 2>&1
+          test -s "$report"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --sparse -- "$report" >/dev/null 2>&1
+          if ! git diff --cached --quiet; then
+            git commit -m 'Verify private pilot dates, zero flows and KIS trading volume' >/dev/null 2>&1
+            if ! git push origin HEAD:main >/dev/null 2>&1; then
+              git fetch origin main >/dev/null 2>&1
+              git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1
+              git push origin HEAD:main >/dev/null 2>&1
+            fi
+          fi
 
 # Fail closed: token/API errors, non-progress, bad quality, failed PRIVATE push,
 # missing historical KIS price source, or failed dispatch halt the immediate chain.
