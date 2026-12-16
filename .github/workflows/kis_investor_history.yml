@@ -1,5 +1,5 @@
 name: KIS 수급 데이터
-run-name: ${{ github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증') }}
+run-name: ${{ (github.event_name == 'push' && github.event.before == '745c466f0d6ca70d349a3740a7775837af08cc1e' && github.run_attempt == '1' && github.event.head_commit.message == '기존 수급 수집기 2010년 미수집 100종목 속도 및 저장 검증') && 'KIS 수급 100종목 속도 및 저장 검증' || github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증') }}
 
 on:
   push:
@@ -43,11 +43,11 @@ concurrency:
 
 jobs:
   investor-history:
-    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
+    if: (github.event_name == 'push' && github.event.before == '745c466f0d6ca70d349a3740a7775837af08cc1e' && github.run_attempt == '1' && github.event.head_commit.message == '기존 수급 수집기 2010년 미수집 100종목 속도 및 저장 검증') || (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout private KIS price universe and secured token checkpoint
+      - name: Checkout private KIS collector and encrypted authentication cache
         id: checkout
         uses: actions/checkout@v4
         with:
@@ -56,12 +56,21 @@ jobs:
           path: private
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: true
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /collectors/price/kis_client.py
+            /collectors/price/kis_adjusted_history.py
+            /collectors/price/kis_investor_history*.py
+            /analysis/ml/kis_investor_history_probe.py
+            /validation/prices/test_kis_investor_history*.py
+            /validation/ml/test_kis_investor_history_probe.py
+            /data/adjusted_kis/auth/token.enc.json
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install offline KIS data dependencies
-        run: python -m pip install pandas numpy requests cryptography
+      - name: Install KIS data dependencies
+        run: python -m pip install -q 'pandas>=3,<4' numpy requests cryptography
       - name: KIS수급 데이터 수집 및 재개 테스트
         working-directory: private
         run: |
@@ -69,7 +78,12 @@ jobs:
           python -m unittest \
             validation.prices.test_kis_investor_history \
             validation.prices.test_kis_investor_history_chain \
-            validation.ml.test_kis_investor_history_probe -v
+            validation.prices.test_kis_investor_history_status \
+            validation.ml.test_kis_investor_history_probe >"$RUNNER_TEMP/kis_checks.log" 2>&1 || {
+              grep -E '^(ERROR: test_|FAIL: test_|Ran [0-9]+ tests|FAILED \()' "$RUNNER_TEMP/kis_checks.log" || true
+              exit 1
+            }
+          grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/kis_checks.log"
       - name: KIS수급 데이터 수집 및 품질 검사
         id: collect
         if: github.event.head_commit.message != 'RUN_KIS_INVESTOR_REGRESSION'
@@ -84,26 +98,27 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            if [ "$BOOTSTRAP_MESSAGE" != "RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120" ]; then
-              echo "::error::Unknown investor history bootstrap trigger"
-              exit 1
-            else
-              mode=auto
+          mode="${MODE:-auto}"
+          year="${YEAR:-2010}"
+          count="${MAX_CODES:-100}"
+          codes="${CODES:-}"
+          extra=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "$BOOTSTRAP_MESSAGE" = '기존 수급 수집기 2010년 미수집 100종목 속도 및 저장 검증' ]; then
+              mode=batch
               year=2010
               count=100
               codes=""
+              extra+=(--require-complete)
+            elif [ "$BOOTSTRAP_MESSAGE" != RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120 ]; then
+              exit 1
             fi
-          elif [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            mode=auto
+          fi
+          if [ "$mode" = pilot ]; then
+            mode=batch
             year=2010
-            count=100
-            codes=""
-          else
-            mode="${MODE:-auto}"
-            year="${YEAR:-2010}"
-            count="${MAX_CODES:-100}"
-            codes="${CODES:-}"
+            count=2
+            codes="000020,005930"
           fi
           if ! [[ "$year" =~ ^20[0-9]{2}$ ]] || (( year < 2010 || year > 2026 )); then
             echo "::error::KIS investor history year must be 2010..2026"
@@ -122,34 +137,27 @@ jobs:
             exit 1
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "KIS_INVESTOR_HISTORY_MODE=$mode year=$year batch_limit=$count"
-          if [ "$mode" = pilot ]; then
-            python -m collectors.price.kis_investor_history \
-              --mode batch --year 2010 --max-codes 2 \
-              --codes 000020,005930 --sleep-seconds 1.0
-          elif [ "$mode" = auto ]; then
-            python -m collectors.price.kis_investor_history \
-              --mode auto --max-codes "$count" --sleep-seconds 1.0
-          elif [ "$mode" = batch ]; then
-            if [ -n "$codes" ]; then
-              python -m collectors.price.kis_investor_history \
-                --mode batch --year "$year" --max-codes "$count" \
-                --codes "$codes" --sleep-seconds 1.0
-            else
-              python -m collectors.price.kis_investor_history \
-                --mode batch --year "$year" --max-codes "$count" \
-                --sleep-seconds 1.0
-            fi
-          elif [ "$mode" = plan ]; then
-            python -m collectors.price.kis_investor_history --mode plan
-          elif [ "$mode" = quality ]; then
-            python -m collectors.price.kis_investor_history \
-              --mode quality --year "$year"
-          else
-            echo "::error::Unsupported investor history mode"
-            exit 1
-          fi
-      - name: Save private per-stock checkpoints even after collector failure
+          case "$mode" in
+            auto|plan) match='*' ;;
+            batch|quality) match="$year" ;;
+            *) exit 1 ;;
+          esac
+          # One-year batch jobs do not check out the rest of the database.
+          printf '%s\n' \
+            "/data/adjusted_kis/shards/market_$match.pkl.gz" \
+            "/data/kis_investor_history/shards/market_$match.pkl.gz" \
+            "/data/kis_investor_history/manifests/market_$match.json" \
+            "/data/kis_investor_history/reports/quality_$match.json" \
+            '/data/kis_investor_history/reports/last_auto_batch.json' |
+              git sparse-checkout add --stdin >/dev/null 2>&1
+          if [ -n "$codes" ]; then extra+=(--codes "$codes"); fi
+          python -m collectors.price.kis_investor_history \
+            --mode "$mode" --year "$year" --max-codes "$count" \
+            --workers 5 --sleep-seconds 0.11 "${extra[@]}" >"$RUNNER_TEMP/kis_collect.log" 2>&1 || {
+              grep -Eo '^(ProviderFailure|TimeoutError|FileNotFoundError|ImportError|MemoryError|ValueError|TypeError|RuntimeError|KeyError|OverflowError|AttributeError|AssertionError):' "$RUNNER_TEMP/kis_collect.log" || true
+              exit 1
+            }
+      - name: Save the verified annual batch and private checkpoint
         id: persist
         if: always() && steps.checkout.outcome == 'success' && github.event.head_commit.message != 'RUN_KIS_INVESTOR_REGRESSION'
         working-directory: private
@@ -157,12 +165,12 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if [ -d data/kis_investor_history ]; then
-            git add -A -- data/kis_investor_history/
-          fi
-          if [ -f data/adjusted_kis/auth/token.enc.json ]; then
-            git add -- data/adjusted_kis/auth/token.enc.json
-          fi
+          root=data/kis_investor_history
+          for f in "$root"/shards/market_*.pkl.gz "$root"/manifests/market_*.json \
+            "$root"/reports/quality_*.json "$root"/reports/last_auto_batch.json \
+            data/adjusted_kis/auth/token.enc.json; do
+            if test -f "$f"; then git add --sparse -- "$f" >/dev/null 2>&1; fi
+          done
           if git diff --cached --quiet; then
             echo "INVESTOR_HISTORY_CHECKPOINT_UNCHANGED=true"
           else
@@ -172,13 +180,13 @@ jobs:
             saved=false
             for attempt in 1 2 3 4 5 6; do
               echo "INVESTOR_HISTORY_PRIVATE_SAVE_ATTEMPT=$attempt"
-              if git fetch origin main >/dev/null; then
-                if ! git rebase origin/main >/dev/null; then
-                  git rebase --abort || true
+              if git fetch origin main >/dev/null 2>&1; then
+                if ! git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1; then
+                  git rebase --abort >/dev/null 2>&1 || true
                   echo "::error::INVESTOR_HISTORY_PRIVATE_REBASE_CONFLICT"
                   exit 1
                 fi
-                if git push origin HEAD:main >/dev/null; then
+                if git push origin HEAD:main >/dev/null 2>&1; then
                   saved=true
                   break
                 fi
@@ -199,7 +207,7 @@ jobs:
         working-directory: private
         run: |
           set -euo pipefail
-          python -m collectors.price.kis_investor_history_chain
+          python -m collectors.price.kis_investor_history_chain >"$RUNNER_TEMP/kis_next.log" 2>&1
       - name: Dispatch next 2010-to-current investor batch immediately
         if: success() && github.run_attempt == 1 && steps.next.outputs.has_more == 'true'
         env:
@@ -213,6 +221,3 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --ref main \
             -f mode=auto -f year=2010 -f max_codes=100
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
-
-
-# Regression checkpoint after obsolete collector cleanup.
