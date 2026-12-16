@@ -33,10 +33,9 @@ on:
         required: false
         type: string
         default: ''
-  # Recovery check: resumes work if an earlier chain stopped or retries cooled down.
-  # Immediate workflow_dispatch remains the primary, fast chaining mechanism.
-  schedule:
-    - cron: '30 0 * * *'  # Daily 09:30 KST, UTC+09
+  # Daily 09:30 KST paused by request. Keep manual dispatch available.
+  # schedule:
+  #   - cron: '30 0 * * *'
 permissions:
   contents: read
   actions: write
@@ -334,7 +333,8 @@ jobs:
           fi
 
   investor-market:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'detail-all'
+    # Allow an in-flight batch to commit before the storage migration.
+    if: inputs.previous_run == '' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'detail-all'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -430,5 +430,5 @@ jobs:
 
 # Fail closed: token/API errors, non-progress, bad quality, failed PRIVATE push,
 # missing historical KIS price source, or failed dispatch halt the immediate chain.
-# Daily schedule is a recovery check for eligible work after error/cooldown.
+# Scheduled recovery is also paused.
 # No KIS balance/order endpoints; no ML training approval.
