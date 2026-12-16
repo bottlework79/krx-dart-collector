@@ -47,6 +47,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  remove-obsolete-market:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_INVESTOR_REMOVE_OBSOLETE_MARKET'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Remove only obsolete separate investor market data
+        run: |
+          set -euo pipefail
+          git rm -r --ignore-unmatch -- data/kis_investor_history/detail_v1/market/
+          if git diff --cached --quiet; then
+            echo "No obsolete tracked files"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Remove obsolete separate investor market data'
+          git push origin HEAD:main
   investor-history:
     if: inputs.mode != 'detail-pilot' && inputs.mode != 'detail-all' && (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
     runs-on: ubuntu-latest
