@@ -1,5 +1,5 @@
 name: KIS 수급 데이터
-run-name: ${{ github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증') }}
+run-name: ${{ github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || ((inputs.mode == 'auto' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120') && 'KIS 전 종목 수급 수집 (2010~2026)' || 'KIS 수급 조회 및 검증') }}
 
 on:
   push:
