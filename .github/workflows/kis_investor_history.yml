@@ -1,5 +1,5 @@
 name: KIS 수급 데이터
-run-name: ${{ inputs.mode == 'detail-all' && 'KIS 전 종목 세부 수급 수집' || (github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'detail-pilot' && 'KIS 지정 종목 세부 수급 수집' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증'))) }}
+run-name: ${{ github.event_name == 'schedule' && 'KIS 수급 누락분 확인 및 보완' || (inputs.mode == 'auto' && 'KIS 수급 누락분 보완' || 'KIS 수급 조회 및 검증') }}
 
 on:
   push:
@@ -10,9 +10,9 @@ on:
     inputs:
       mode:
         type: choice
-        options: [auto, batch, plan, quality, pilot, detail-pilot, detail-all]
+        options: [auto, batch, plan, quality, pilot]
         default: auto
-        description: "auto 누락분 보완, detail-pilot 지정 종목, detail-all 전 종목 세부 수급 수집 및 재개 (2010~2023)"
+        description: "auto 누락분 보완, batch 지정 종목, pilot 시험 수집"
         required: true
       year:
         type: number
@@ -28,11 +28,6 @@ on:
         default: ''
         required: false
         description: "Optional comma-separated six-digit KIS price codes for batch"
-      previous_run:
-        description: "자동 연결 확인용 이전 실행 번호 (직접 실행할 때는 비워 두기)"
-        required: false
-        type: string
-        default: ''
   # Daily 09:30 KST paused by request. Keep manual dispatch available.
   # schedule:
   #   - cron: '30 0 * * *'
@@ -47,29 +42,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  remove-obsolete-market:
-    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_INVESTOR_REMOVE_OBSOLETE_MARKET'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-      - name: Remove only obsolete separate investor market data
-        run: |
-          set -euo pipefail
-          git rm -r --ignore-unmatch -- data/kis_investor_history/detail_v1/market/
-          if git diff --cached --quiet; then
-            echo "No obsolete tracked files"
-            exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Remove obsolete separate investor market data'
-          git push origin HEAD:main
   investor-history:
-    if: inputs.mode != 'detail-pilot' && inputs.mode != 'detail-all' && (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
+    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -239,218 +213,3 @@ jobs:
             -f mode=auto -f year=2010 -f max_codes=100
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
 
-      - name: Check delayed or interrupted market collection after the daily check
-        if: success() && steps.collect.outputs.mode == 'auto' && steps.next.outputs.has_more != 'true' && github.run_attempt == 1
-        id: market_recovery
-        working-directory: private
-        run: python -m collectors.price.kis_investor_market recover >/dev/null 2>&1
-      - name: Resume an eligible private market checkpoint
-        if: success() && steps.market_recovery.outputs.resume_parent != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PARENT_RUN: ${{ steps.market_recovery.outputs.resume_parent }}
-        run: |
-          set -euo pipefail
-          gh workflow run kis_investor_history.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f mode=detail-all -f previous_run="$PARENT_RUN"
-
-  investor-detail:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'detail-pilot' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 70
-    steps:
-      - name: Check out private collector and bounded pilot inputs
-        uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: main
-          path: private
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /collectors/price/kis_client.py
-            /collectors/price/kis_adjusted_history.py
-            /collectors/price/kis_investor_*.py
-            /analysis/ml/kis_investor_history_probe.py
-            /research/trend_change/configs/pilot.json
-            /research/trend_change/datasets/audit.py
-            /research/trend_change/results/pilot_detail_audit.json
-            /research/trend_change/datasets/investor_detail_probe.py
-            /research/trend_change/tests/test_investor_detail_probe.py
-            /validation/ml/test_kis_investor_history_probe.py
-            /validation/prices/test_kis_investor_*.py
-            /data/adjusted_kis/auth/token.enc.json
-            /data/adjusted_kis/shards/market_201[0-9].pkl.gz
-            /data/adjusted_kis/shards/market_202[0-3].pkl.gz
-            /data/kis_investor_history/shards/market_201[0-9].pkl.gz
-            /data/kis_investor_history/shards/market_202[0-3].pkl.gz
-            /data/kis_investor_history/detail_v1/pilot/
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Test both schemas and checkpoint recovery offline
-        working-directory: private
-        run: |
-          set -euo pipefail
-          python -m pip install -q pandas numpy requests cryptography
-          python -m unittest \
-            validation.prices.test_kis_investor_history \
-            validation.prices.test_kis_investor_history_chain \
-            validation.ml.test_kis_investor_history_probe \
-            research.trend_change.tests.test_investor_detail_probe \
-            validation.prices.test_kis_investor_detail >/dev/null 2>&1
-      - name: Collect private daily details in bounded groups and preserve checkpoints
-        working-directory: private
-        env:
-          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
-          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
-        run: |
-          set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          root=data/kis_investor_history/detail_v1/pilot
-          auth=data/adjusted_kis/auth/token.enc.json
-          save_private_checkpoint() {
-            for f in "$root"/shards/market_*.pkl.gz "$root"/reports/quality_*.json "$root"/reports/summary.json "$auth"; do
-              if test -s "$f"; then git add --sparse -- "$f"; fi
-            done
-            if git diff --cached --quiet; then return 0; fi
-            git commit -m 'Save private daily investor detail pilot checkpoint'
-            for attempt in 1 2 3; do
-              if git push origin HEAD:main; then return 0; fi
-              git fetch origin main
-              git rebase --onto FETCH_HEAD HEAD^ || { git rebase --abort || true; return 1; }
-            done
-            return 1
-          }
-          for year in {2010..2023}; do
-            status=0
-            python -m collectors.price.kis_investor_history \
-              --mode detail-pilot --year "$year" --sleep-seconds 0.30 >/dev/null 2>&1 || status=$?
-            if (( status != 0 || year == 2010 || year == 2014 || year == 2018 || year == 2023 )); then
-              save_private_checkpoint >/dev/null 2>&1
-            fi
-            if (( status != 0 )); then exit "$status"; fi
-          done
-          python -c 'import json,os,sys; r=json.load(open(sys.argv[1])); sys.exit(not (r["status"]=="complete" and len(r["years"])==14 and all(v["run_id"]==os.environ["GITHUB_RUN_ID"] for v in r["years"].values())))' "$root/reports/summary.json" >/dev/null 2>&1
-      - name: Verify saved fields against trading volumes offline
-        working-directory: private
-        run: |
-          set -euo pipefail
-          report=research/trend_change/results/pilot_detail_audit.json
-          python -m research.trend_change.datasets.audit --detail-pilot --output "$report" >/dev/null 2>&1
-          test -s "$report"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add --sparse -- "$report" >/dev/null 2>&1
-          if ! git diff --cached --quiet; then
-            git commit -m 'Verify private pilot dates, zero flows and KIS trading volume' >/dev/null 2>&1
-            if ! git push origin HEAD:main >/dev/null 2>&1; then
-              git fetch origin main >/dev/null 2>&1
-              git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1
-              git push origin HEAD:main >/dev/null 2>&1
-            fi
-          fi
-
-  investor-market:
-    # Allow an in-flight batch to commit before the storage migration.
-    if: inputs.previous_run == '' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'detail-all'
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    steps:
-      - name: Check out private source, progress and encrypted authentication cache
-        uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: main
-          path: private
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /collectors/price/kis_client.py
-            /collectors/price/kis_adjusted_history.py
-            /collectors/price/kis_investor_*.py
-            /analysis/ml/kis_investor_history_probe.py
-            /validation/prices/test_kis_investor_*.py
-            /validation/ml/test_kis_investor_history_probe.py
-            /research/trend_change/configs/pilot.json
-            /research/trend_change/datasets/audit.py
-            /research/trend_change/datasets/investor_detail_probe.py
-            /research/trend_change/tests/test_investor_detail_probe.py
-            /data/adjusted_kis/auth/token.enc.json
-            /data/kis_investor_history/detail_v1/market/plan.json
-            /data/kis_investor_history/detail_v1/market/state.json
-            /data/kis_investor_history/detail_v1/market/reports/summary.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Check daily fields, price matching and sparse recovery offline
-        working-directory: private
-        run: |
-          set -euo pipefail
-          python -m pip install -q 'pandas>=3,<4' numpy requests cryptography
-          python -m unittest \
-            validation.prices.test_kis_investor_market \
-            validation.prices.test_kis_investor_detail \
-            validation.prices.test_kis_investor_history \
-            validation.prices.test_kis_investor_history_chain \
-            validation.ml.test_kis_investor_history_probe \
-            research.trend_change.tests.test_investor_detail_probe >"$RUNNER_TEMP/checks.log" 2>&1 || {
-              grep -E '^(Ran [0-9]+ tests|FAILED \()' "$RUNNER_TEMP/checks.log" || true
-              exit 1
-            }
-          grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/checks.log"
-      - name: Check private progress and load only the required price dates
-        id: plan
-        working-directory: private
-        env:
-          PARENT_RUN: ${{ inputs.previous_run }}
-        run: python -m collectors.price.kis_investor_market prepare >/dev/null 2>&1
-      - name: Collect one private market batch from historical quotations
-        id: market
-        if: steps.plan.outputs.batch != ''
-        working-directory: private
-        env:
-          BATCH_ID: ${{ steps.plan.outputs.batch }}
-          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
-          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
-        run: python -m collectors.price.kis_investor_market collect >/dev/null 2>&1
-      - name: Persist verified partitions, including interrupted batches, privately
-        if: always() && (steps.market.outcome == 'success' || steps.market.outcome == 'failure')
-        working-directory: private
-        run: |
-          set -euo pipefail
-          python -m collectors.price.kis_investor_market stage >/dev/null 2>&1
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'KIS 전 종목 세부 수급 및 진행 현황 저장' >/dev/null 2>&1
-          for attempt in 1 2 3 4; do
-            if git push origin HEAD:main >/dev/null 2>&1; then exit 0; fi
-            git fetch origin main >/dev/null 2>&1
-            if ! git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1; then
-              git rebase --abort >/dev/null 2>&1 || true
-              exit 1
-            fi
-            sleep "$((attempt * 3))"
-          done
-          exit 1
-      - name: Verify the saved private partition and same-run progress
-        if: success() && steps.market.outcome == 'success'
-        working-directory: private
-        id: verified
-        run: python -m collectors.price.kis_investor_market verify >/dev/null 2>&1
-      - name: Continue only from the verified private checkpoint
-        if: success() && steps.verified.outputs.more == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run kis_investor_history.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f mode=detail-all -f previous_run="$GITHUB_RUN_ID"
-
-# Fail closed: token/API errors, non-progress, bad quality, failed PRIVATE push,
-# missing historical KIS price source, or failed dispatch halt the immediate chain.
-# Scheduled recovery is also paused.
-# No KIS balance/order endpoints; no ML training approval.
