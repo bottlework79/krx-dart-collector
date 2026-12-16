@@ -42,49 +42,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-samsung:
-    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_INVESTOR_SAMSUNG_VERIFY'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          fetch-depth: 2
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: pip install pandas numpy requests cryptography
-      - name: Verify persisted Samsung 2010 data
-        run: |
-          python - <<'PY'
-          import pandas as pd, json, subprocess, io
-          from decimal import Decimal
-          from collectors.price.kis_investor_history import STORAGE_COLUMNS, LEGACY, TRIPLES
-          p='data/kis_investor_history/shards/market_2010.pkl.gz'
-          d=pd.read_pickle(p)
-          a=d[d.Code.astype(str).str.zfill(6)=='005930'].copy()
-          fields=list(STORAGE_COLUMNS[2:])
-          missing=[k for k in fields if k not in a]
-          assert not missing, missing
-          nulls=int(a[fields].isna().sum().sum())
-          def dec(v): return Decimal(str(v))
-          arithmetic={}
-          for (group,kind),keys in TRIPLES.items():
-              b,s,n=[LEGACY.get(k,k) for k in keys]
-              arithmetic[group+':'+kind]=sum(abs(dec(x)-dec(y)-dec(z))>(1 if kind=='amount' else 0) for x,y,z in zip(a[b],a[s],a[n]))
-          old=pd.read_pickle(io.BytesIO(subprocess.check_output(['git','show','HEAD~1:'+p])),compression='gzip')
-          old=old[old.Code.astype(str).str.zfill(6)=='005930'].set_index('Date')
-          now=a.set_index('Date')
-          common=now.index.intersection(old.index)
-          legacy={k:int((now.loc[common,k]!=old.loc[common,k]).sum()) for k in LEGACY.values()}
-          print('SAMSUNG_VERIFY='+json.dumps(dict(rows=len(a),fields=len(fields),values=len(a)*len(fields),nulls=nulls,duplicates=int(a.Date.duplicated().sum()),first=str(a.Date.min()),last=str(a.Date.max()),legacy_compared=len(common),legacy_differences=legacy,arithmetic_errors=arithmetic)))
-          assert len(a)==251 and len(fields)==90 and not nulls and not a.Date.duplicated().any()
-          assert len(common)==251 and not any(legacy.values()) and not any(arithmetic.values())
-          PY
   investor-history:
-    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_SAMSUNG_TEST'))
+    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -126,12 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            if [ "$BOOTSTRAP_MESSAGE" = "RUN_KIS_INVESTOR_SAMSUNG_TEST" ]; then
-              mode=batch
-              year=2010
-              count=1
-              codes="005930"
-            elif [ "$BOOTSTRAP_MESSAGE" != "RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120" ]; then
+            if [ "$BOOTSTRAP_MESSAGE" != "RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120" ]; then
               echo "::error::Unknown investor history bootstrap trigger"
               exit 1
             else
