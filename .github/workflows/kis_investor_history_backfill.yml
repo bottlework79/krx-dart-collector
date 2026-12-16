@@ -9,9 +9,9 @@ on:
     inputs:
       mode:
         type: choice
-        options: [auto, batch, plan, quality, pilot]
+        options: [auto, batch, plan, quality, pilot, detail-pilot]
         default: auto
-        description: "auto=oldest pending 2010..2026; on success dispatch next batch"
+        description: "auto=oldest pending; detail-pilot=fixed private sample 2010..2023, no chaining"
         required: true
       year:
         type: number
@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   investor-history:
-    if: github.event_name != 'push' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120'
+    if: inputs.mode != 'detail-pilot' && (github.event_name != 'push' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -210,6 +210,86 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --ref main \
             -f mode=auto -f year=2010 -f max_codes=100
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
+
+  investor-detail:
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode == 'detail-pilot' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.run_attempt == '1' && github.event.head_commit.message == 'Collect bounded daily KIS investor details for the private pilot')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Check out private collector and bounded pilot inputs
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: ${{ github.event_name == 'push' && 'f9f8aa51c5b87839d3e0aa2c7852f4232f34070a' || 'main' }}
+          path: private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /collectors/price/kis_client.py
+            /collectors/price/kis_adjusted_backfill.py
+            /collectors/price/kis_investor_*.py
+            /analysis/ml/kis_investor_history_probe.py
+            /research/trend_change/configs/pilot.json
+            /research/trend_change/datasets/investor_detail_probe.py
+            /research/trend_change/tests/test_investor_detail_probe.py
+            /validation/ml/test_kis_investor_history_probe.py
+            /validation/prices/test_kis_investor_*.py
+            /data/adjusted_kis/auth/token.enc.json
+            /data/adjusted_kis/shards/market_201[0-9].pkl.gz
+            /data/adjusted_kis/shards/market_202[0-3].pkl.gz
+            /data/kis_investor_history/shards/market_201[0-9].pkl.gz
+            /data/kis_investor_history/shards/market_202[0-3].pkl.gz
+            /data/kis_investor_history/detail_v1/pilot/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test both schemas and checkpoint recovery offline
+        working-directory: private
+        run: |
+          set -euo pipefail
+          python -m pip install -q pandas numpy requests cryptography
+          python -m unittest \
+            validation.prices.test_kis_investor_history_backfill \
+            validation.prices.test_kis_investor_history_chain \
+            validation.ml.test_kis_investor_history_probe \
+            research.trend_change.tests.test_investor_detail_probe \
+            validation.prices.test_kis_investor_detail >/dev/null 2>&1
+      - name: Collect private daily details in bounded groups and preserve checkpoints
+        working-directory: private
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          root=data/kis_investor_history/detail_v1/pilot
+          auth=data/adjusted_kis/auth/token.enc.json
+          save_private_checkpoint() {
+            for f in "$root"/shards/market_*.pkl.gz "$root"/reports/quality_*.json "$root"/reports/summary.json "$auth"; do
+              if test -s "$f"; then git add --sparse -- "$f"; fi
+            done
+            if git diff --cached --quiet; then return 0; fi
+            git commit -m 'Save private daily investor detail pilot checkpoint'
+            for attempt in 1 2 3; do
+              if git push origin HEAD:main; then return 0; fi
+              git fetch origin main
+              git rebase --onto FETCH_HEAD HEAD^ || { git rebase --abort || true; return 1; }
+            done
+            return 1
+          }
+          for year in {2010..2023}; do
+            status=0
+            python -m collectors.price.kis_investor_history_backfill \
+              --mode detail-pilot --year "$year" --sleep-seconds 0.30 >/dev/null 2>&1 || status=$?
+            if (( status != 0 || year == 2010 || year == 2014 || year == 2018 || year == 2023 )); then
+              save_private_checkpoint >/dev/null 2>&1
+            fi
+            if (( status != 0 )); then exit "$status"; fi
+          done
+          python -c 'import json,os,sys; r=json.load(open(sys.argv[1])); sys.exit(not (r["status"]=="complete" and len(r["years"])==14 and all(v["run_id"]==os.environ["GITHUB_RUN_ID"] for v in r["years"].values())))' "$root/reports/summary.json" >/dev/null 2>&1
 
 # Fail closed: token/API errors, non-progress, bad quality, failed PRIVATE push,
 # missing historical KIS price source, or failed dispatch halt the immediate chain.
