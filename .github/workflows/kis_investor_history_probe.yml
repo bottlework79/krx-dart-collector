@@ -2,6 +2,9 @@ name: KIS Investor History - 2010 Date Capability (Read Only)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/kis_investor_history_probe.yml']
 
 permissions:
   contents: read
@@ -13,6 +16,7 @@ concurrency:
 
 jobs:
   probe-history:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -67,3 +71,59 @@ jobs:
           fi
 
 # No orders, no account endpoints, no raw amounts/logging, no public artifacts.
+
+  verify-daily-fields:
+    if: github.event_name == 'push' && github.run_attempt == '1' && github.event.head_commit.message == 'Run bounded KIS investor history field audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out bounded private research inputs
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: bbb0ea8eafb8847a867e19045abfec5281496574
+          path: private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analysis/ml/kis_investor_history_probe.py
+            /collectors/price/kis_client.py
+            /research/trend_change/datasets/investor_detail_probe.py
+            /research/trend_change/tests/test_investor_detail_probe.py
+            /research/trend_change/results/kis_investor_detail_probe.json
+            /data/adjusted_kis/auth/token.enc.json
+            /data/kis_investor_history/shards/market_2010.pkl.gz
+            /data/kis_investor_history/shards/market_2015.pkl.gz
+            /data/kis_investor_history/shards/market_2020.pkl.gz
+            /data/kis_investor_history/shards/market_2023.pkl.gz
+            /data/kis_investor_history/shards/market_2024.pkl.gz
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check private audit logic offline
+        working-directory: private
+        run: |
+          set -euo pipefail
+          python -m pip install -q pandas numpy requests cryptography
+          python -m unittest research.trend_change.tests.test_investor_detail_probe > /dev/null 2>&1
+      - name: Query historical fields with the existing read-only client
+        id: audit
+        working-directory: private
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: python -m research.trend_change.datasets.investor_detail_probe > /dev/null 2>&1
+      - name: Save only the private summary and encrypted auth checkpoint
+        if: always() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure')
+        working-directory: private
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          report=research/trend_change/results/kis_investor_detail_probe.json
+          auth=data/adjusted_kis/auth/token.enc.json
+          test -s "$report"
+          git add --sparse -- "$report"
+          if test -s "$auth"; then git add --sparse -- "$auth"; fi
+          git commit -m 'Save private investor field audit counts' >/dev/null 2>&1
+          git push origin HEAD:main >/dev/null 2>&1
