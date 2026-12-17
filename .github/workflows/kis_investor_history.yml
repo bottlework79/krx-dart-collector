@@ -145,6 +145,8 @@ jobs:
             '/data/kis_investor_history/reports/last_auto_batch.json' |
               git sparse-checkout add --stdin >/dev/null 2>&1
           if [ -n "$codes" ]; then extra+=(--codes "$codes"); fi
+          # The private collector retries interrupted symbols serially before
+          # returning to five workers. All attempts share one request budget.
           python -m collectors.price.kis_investor_history \
             --mode "$mode" --year "$year" --max-codes "$count" \
             --workers 5 --sleep-seconds 0.11 "${extra[@]}" >"$RUNNER_TEMP/kis_collect.log" 2>&1 || {
