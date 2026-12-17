@@ -73,7 +73,7 @@ jobs:
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           STAGE2_AUDIT_TARGET: ${{ inputs.target || 'ev' }}
-          STAGE2_AUDIT_FOCUS: ${{ inputs.focus }}
+          STAGE2_AUDIT_FOCUS: ${{ inputs.focus || (github.event_name == 'push' && 'review') || '' }}
           MODE: ${{ inputs.mode || (github.event.head_commit.message == 'Run private Stage 2 audit (full)' && 'full' || 'smoke') }}
           GROUP: ${{ matrix.group }}
         run: |
