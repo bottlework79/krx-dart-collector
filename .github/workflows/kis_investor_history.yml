@@ -150,7 +150,7 @@ jobs:
           python -m collectors.price.kis_investor_history \
             --mode "$mode" --year "$year" --max-codes "$count" \
             --workers 5 --sleep-seconds 0.11 "${extra[@]}" >"$RUNNER_TEMP/kis_collect.log" 2>&1 || {
-              grep -Eo '^(ProviderFailure|TimeoutError|FileNotFoundError|ImportError|MemoryError|ValueError|TypeError|RuntimeError|KeyError|OverflowError|AttributeError|AssertionError):' "$RUNNER_TEMP/kis_collect.log" || true
+              grep -Eo '^(BatchTimeout|ProviderFailure|TimeoutError|FileNotFoundError|ImportError|MemoryError|ValueError|TypeError|RuntimeError|KeyError|OverflowError|AttributeError|AssertionError):' "$RUNNER_TEMP/kis_collect.log" || true
               exit 1
             }
       - name: Save the verified annual batch and private checkpoint
@@ -196,13 +196,22 @@ jobs:
               exit 1
             fi
             echo "INVESTOR_HISTORY_PRIVATE_CHECKPOINT_SAVED=true"
+            echo "saved=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Verify private same-run checkpoint and decide next eligible KIS price year
         id: next
         if: success() && steps.collect.outputs.mode == 'auto' && github.run_attempt == 1
         working-directory: private
+        env:
+          KIS_TIMEOUT_RETRY: ${{ steps.collect.outputs.timeout_retry }}
+          CHECKPOINT_SAVED: ${{ steps.persist.outputs.saved }}
         run: |
           set -euo pipefail
+          if [ "$KIS_TIMEOUT_RETRY" = true ]; then
+            test "$CHECKPOINT_SAVED" = true
+            echo "::notice::All requests timed out. Checking eligibility for one fresh runner after cooldown."
+            sleep 60
+          fi
           python -m collectors.price.kis_investor_history_chain >"$RUNNER_TEMP/kis_next.log" 2>&1
       - name: Dispatch next 2010-to-current investor batch immediately
         if: success() && github.run_attempt == 1 && steps.next.outputs.has_more == 'true'
@@ -210,9 +219,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Trigger only after successful current KIS call, quality QA, and
-          # successful PRIVATE shard/manifest commit. No fixed 4/20-run cap:
-          # keep progressing until no eligible code-years remain.
+          # Only verified progress or a committed first-attempt timeout is eligible.
           gh workflow run kis_investor_history.yml \
             --repo "$GITHUB_REPOSITORY" --ref main \
             -f mode=auto -f year=2010 -f max_codes=100
