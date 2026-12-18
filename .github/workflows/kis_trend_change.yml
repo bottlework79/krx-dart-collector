@@ -7,7 +7,7 @@ on:
         type: choice
         required: true
         default: pilot
-        options: [pilot, inputs, inputs10, separate10, major3]
+        options: [pilot, inputs, inputs10, separate10, major3, auto_flow]
   push:
     branches: [main]
     paths: ['.github/workflows/kis_trend_change.yml']
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      RESEARCH_MODE: ${{ inputs.mode || 'major3' }}
+      RESEARCH_MODE: ${{ inputs.mode || 'auto_flow' }}
       PYTHONDONTWRITEBYTECODE: '1'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -85,6 +85,7 @@ jobs:
             inputs10) echo "CHECKPOINT_PREFIX=trend10-inputs-v1" >>"$GITHUB_ENV" ;;
             separate10) echo "CHECKPOINT_PREFIX=trend10-separate-v1" >>"$GITHUB_ENV" ;;
             major3) echo "CHECKPOINT_PREFIX=trend10-major3-v1" >>"$GITHUB_ENV" ;;
+            auto_flow) echo "CHECKPOINT_PREFIX=trend10-auto-v1" >>"$GITHUB_ENV" ;;
             *) exit 1 ;;
           esac
           python -m research.trend_change.run --mode "$RESEARCH_MODE" >"$RUNNER_TEMP/pilot.log" 2>&1 || {
