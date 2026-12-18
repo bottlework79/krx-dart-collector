@@ -1,0 +1,104 @@
+name: KIS 종목별 추세 전환 연구
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/kis_trend_change.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kis-trend-change-pilot
+  cancel-in-progress: false
+
+jobs:
+  research:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'RUN_KIS_TREND_CHANGE_PILOT'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - name: Checkout private research and development inputs
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: true
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/trend_change/
+            /analysis/ml/kis_input_readiness.py
+            /analysis/ml/kis_investor_history_probe.py
+            /collectors/price/kis_client.py
+            /collectors/price/kis_adjusted_history.py
+            /collectors/price/kis_investor_history.py
+            /data/adjusted_kis/corporate_action_refresh_queue.json
+            /data/adjusted_kis/shards/market_201[0-9].pkl.gz
+            /data/adjusted_kis/shards/market_202[0-4].pkl.gz
+            /data/adjusted_kis/manifests/market_201[0-9].json
+            /data/adjusted_kis/manifests/market_202[0-4].json
+            /data/kis_investor_history/shards/market_201[0-9].pkl.gz
+            /data/kis_investor_history/shards/market_202[0-4].pkl.gz
+            /data/kis_investor_history/manifests/market_201[0-9].json
+            /data/kis_investor_history/manifests/market_202[0-4].json
+            /data/historical_krx_2010_2014/market_201[0-4].pkl.gz
+            /data/market_201[5-9].pkl.gz
+            /data/market_202[0-4].pkl.gz
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install -q 'pandas>=3,<4' numpy requests cryptography
+      - name: Verify time boundaries and run regression tests
+        working-directory: private
+        run: |
+          set -euo pipefail
+          test -z "$(find data -name 'market_202[56].*' -print -quit)"
+          test "$(find data -name 'market_*.pkl.gz' | wc -l)" -eq 45
+          python -m unittest discover -s research/trend_change/tests >"$RUNNER_TEMP/checks.log" 2>&1 || {
+            grep -Eo '^(FAIL|ERROR): test_[a-zA-Z0-9_]+' "$RUNNER_TEMP/checks.log" || true
+            exit 1
+          }
+          grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/checks.log"
+      - name: Audit inputs, train and validate offline
+        working-directory: private
+        run: |
+          set -euo pipefail
+          export PILOT_SOURCE="$(git rev-parse HEAD)"
+          python -m research.trend_change.run >"$RUNNER_TEMP/pilot.log" 2>&1 || {
+            grep -Eo '^(AssertionError|ImportError|KeyError|TypeError|RuntimeError|OverflowError|FileNotFoundError|ValueError|MemoryError|IndexError|AttributeError|ModuleNotFoundError):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/pilot.log" |
+              sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -6 || true
+            exit 1
+          }
+          grep -Ex 'PILOT_(ALREADY_SAVED|SAVED)' "$RUNNER_TEMP/pilot.log"
+          git diff --quiet -- data
+      - name: Save only the verified private research checkpoint
+        working-directory: private
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --sparse -- research/trend_change/results/trend10-hmm-v1-*.json >/dev/null 2>&1
+          if git diff --cached --quiet; then
+            grep -qx PILOT_ALREADY_SAVED "$RUNNER_TEMP/pilot.log"
+            exit 0
+          fi
+          test "$(git diff --cached --name-only | wc -l)" -eq 1
+          git diff --cached --name-only --diff-filter=A | grep -Eq '^research/trend_change/results/trend10-hmm-v1-[0-9a-f]{16}\.json$'
+          git commit -m 'Save independent KIS trend pilot models and development evaluation' >/dev/null
+          for attempt in 1 2 3 4; do
+            git fetch origin main >/dev/null 2>&1
+            git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
+            if git push origin HEAD:main >/dev/null 2>&1; then
+              echo PRIVATE_PILOT_CHECKPOINT_SAVED
+              exit 0
+            fi
+            sleep "$((attempt * 4))"
+          done
+          exit 1
