@@ -28,9 +28,9 @@ on:
         default: ''
         required: false
         description: "Optional comma-separated six-digit KIS price codes for batch"
-  # Daily 09:30 KST paused by request. Keep manual dispatch available.
-  # schedule:
-  #   - cron: '30 0 * * *'
+  # Daily 09:30 KST (00:30 UTC). Use the existing auto-resume path.
+  schedule:
+    - cron: '30 0 * * *'
 permissions:
   contents: read
   actions: write
