@@ -54,7 +54,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependencies
-        run: python -m pip install -q 'pandas>=3,<4' numpy requests cryptography
+        run: python -m pip install -q pandas==3.1.2 numpy==2.4.6 requests cryptography
       - name: Verify time boundaries and run regression tests
         working-directory: private
         run: |
