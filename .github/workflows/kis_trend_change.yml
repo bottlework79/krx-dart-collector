@@ -7,7 +7,7 @@ on:
         type: choice
         required: true
         default: pilot
-        options: [pilot, inputs, inputs10, separate10, major3, auto_flow]
+        options: [pilot, inputs, inputs10, separate10, major3, auto_flow, stage2]
   push:
     branches: [main]
     paths: ['.github/workflows/kis_trend_change.yml']
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      RESEARCH_MODE: ${{ inputs.mode || 'auto_flow' }}
+      RESEARCH_MODE: ${{ inputs.mode || 'stage2' }}
       PYTHONDONTWRITEBYTECODE: '1'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -86,9 +86,14 @@ jobs:
             separate10) echo "CHECKPOINT_PREFIX=trend10-separate-v1" >>"$GITHUB_ENV" ;;
             major3) echo "CHECKPOINT_PREFIX=trend10-major3-v1" >>"$GITHUB_ENV" ;;
             auto_flow) echo "CHECKPOINT_PREFIX=trend10-auto-v1" >>"$GITHUB_ENV" ;;
+            stage2) echo "CHECKPOINT_PREFIX=trend10-stage2-v1" >>"$GITHUB_ENV" ;;
             *) exit 1 ;;
           esac
-          python -m research.trend_change.run --mode "$RESEARCH_MODE" >"$RUNNER_TEMP/pilot.log" 2>&1 || {
+          cmd=(python -m research.trend_change.run --mode "$RESEARCH_MODE")
+          if [[ "$RESEARCH_MODE" == stage2 ]]; then
+            cmd=(python -m research.trend_change.two_stage)
+          fi
+          "${cmd[@]}" >"$RUNNER_TEMP/pilot.log" 2>&1 || {
             grep -Eo '^(AssertionError|ImportError|KeyError|TypeError|RuntimeError|OverflowError|FileNotFoundError|ValueError|MemoryError|IndexError|AttributeError|ModuleNotFoundError):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/pilot.log" |
               sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -6 || true
             exit 1
