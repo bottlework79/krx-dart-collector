@@ -7,7 +7,7 @@ on:
         type: choice
         required: true
         default: pilot
-        options: [pilot, inputs, inputs10, separate10, major3, auto_flow, stage2, seq200]
+        options: [pilot, inputs, inputs10, separate10, major3, auto_flow, stage2, seq200, clusters]
   push:
     branches: [main]
     paths: ['.github/workflows/kis_trend_change.yml']
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      RESEARCH_MODE: ${{ inputs.mode || 'seq200' }}
+      RESEARCH_MODE: ${{ inputs.mode || 'clusters' }}
       PYTHONDONTWRITEBYTECODE: '1'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -66,6 +66,9 @@ jobs:
       - name: Install CPU training runtime
         if: env.RESEARCH_MODE == 'seq200'
         run: python -m pip install -q torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+      - name: Install offline clustering runtime
+        if: env.RESEARCH_MODE == 'clusters'
+        run: python -m pip install -q scikit-learn==1.8.0
       - name: Verify time boundaries and run regression tests
         working-directory: private
         run: |
@@ -91,6 +94,7 @@ jobs:
             auto_flow) echo "CHECKPOINT_PREFIX=trend10-auto-v1" >>"$GITHUB_ENV" ;;
             stage2) echo "CHECKPOINT_PREFIX=trend10-stage2-v1" >>"$GITHUB_ENV" ;;
             seq200) echo "CHECKPOINT_PREFIX=trend10-seq200-v1" >>"$GITHUB_ENV" ;;
+            clusters) echo "CHECKPOINT_PREFIX=trend10-cluster-v1" >>"$GITHUB_ENV" ;;
             *) exit 1 ;;
           esac
           cmd=(python -m research.trend_change.run --mode "$RESEARCH_MODE")
@@ -98,6 +102,8 @@ jobs:
             cmd=(python -m research.trend_change.two_stage)
           elif [[ "$RESEARCH_MODE" == seq200 ]]; then
             cmd=(python -m research.trend_change.sequence_run)
+          elif [[ "$RESEARCH_MODE" == clusters ]]; then
+            cmd=(python -m research.trend_change.flow_clusters)
           fi
           "${cmd[@]}" >"$RUNNER_TEMP/pilot.log" 2>&1 || {
             grep -Eo '^(AssertionError|ImportError|KeyError|TypeError|RuntimeError|OverflowError|FileNotFoundError|ValueError|MemoryError|IndexError|AttributeError|ModuleNotFoundError):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/pilot.log" |
