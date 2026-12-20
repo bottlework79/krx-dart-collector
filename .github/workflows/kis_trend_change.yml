@@ -18,9 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      CHECKPOINT_PREFIX: turns-v1
+      CHECKPOINT_PREFIX: turns-v2
       PYTHONDONTWRITEBYTECODE: '1'
       OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
     steps:
       - name: Checkout private research and development inputs
@@ -51,7 +52,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependencies
-        run: python -m pip install -q pandas==3.1.2 numpy==2.4.6 requests cryptography
+        run: |
+          python -m pip install -q pandas==3.1.2 numpy==2.4.6 requests cryptography
+          python -m pip install -q torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
       - name: Verify time boundaries and run regression tests
         working-directory: private
         run: |
@@ -63,13 +66,14 @@ jobs:
             grep -Eo '^(FAIL|ERROR): test_[a-zA-Z0-9_]+' "$RUNNER_TEMP/checks.log" || true
             exit 1
           }
+          grep -qx 'OK' "$RUNNER_TEMP/checks.log"
           grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/checks.log"
       - name: Audit inputs, train and validate offline
         working-directory: private
         run: |
           set -euo pipefail
           export STAGE1_SOURCE="$(git rev-parse HEAD)"
-          python -m research.trend_change.run >"$RUNNER_TEMP/stage1.log" 2>&1 || {
+          python -m research.trend_change.multiscale_run >"$RUNNER_TEMP/stage1.log" 2>&1 || {
             grep -Eo '^(AssertionError|ImportError|KeyError|TypeError|RuntimeError|OverflowError|FileNotFoundError|ValueError|MemoryError|IndexError|AttributeError|ModuleNotFoundError):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/stage1.log" |
               sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -6 || true
             exit 1
@@ -87,8 +91,9 @@ jobs:
             grep -qx STAGE1_ALREADY_SAVED "$RUNNER_TEMP/stage1.log"
             exit 0
           fi
-          test "$(git diff --cached --name-only | wc -l)" -eq 1
-          git diff --cached --name-only --diff-filter=A | grep -Eq "^research/trend_change/results/${CHECKPOINT_PREFIX}-[0-9a-f]{16}\.json$"
+          test "$(git diff --cached --name-only | wc -l)" -eq 2
+          result="$(git diff --cached --name-only --diff-filter=A | grep -E "^research/trend_change/results/${CHECKPOINT_PREFIX}-[0-9a-f]{16}\.json$")"
+          git diff --cached --name-only --diff-filter=A | grep -Fqx "${result%.json}.summary.json"
           git commit -m 'Save KIS stage 1 price transitions and separate time validation' >/dev/null
           for attempt in 1 2 3 4; do
             git fetch origin main >/dev/null 2>&1
