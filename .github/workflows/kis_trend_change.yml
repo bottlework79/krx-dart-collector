@@ -1,13 +1,6 @@
 name: KIS 종목별 추세 전환 연구
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: 연구 실행 모드
-        type: choice
-        required: true
-        default: pilot
-        options: [pilot, inputs, inputs10, separate10, major3, auto_flow, stage2, seq200, clusters, clusters100]
   push:
     branches: [main]
     paths: ['.github/workflows/kis_trend_change.yml']
@@ -16,16 +9,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: kis-trend-change-pilot
+  group: kis-trend-change-stage1
   cancel-in-progress: false
 
 jobs:
   research:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'RUN_KIS_TREND_CHANGE_PILOT'
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'RUN_KIS_TREND_STAGE1'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      RESEARCH_MODE: ${{ inputs.mode || 'clusters100' }}
+      CHECKPOINT_PREFIX: turns-v1
       PYTHONDONTWRITEBYTECODE: '1'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -51,10 +44,6 @@ jobs:
             /data/adjusted_kis/shards/market_202[0-4].pkl.gz
             /data/adjusted_kis/manifests/market_201[0-9].json
             /data/adjusted_kis/manifests/market_202[0-4].json
-            /data/kis_investor_history/shards/market_201[0-9].pkl.gz
-            /data/kis_investor_history/shards/market_202[0-4].pkl.gz
-            /data/kis_investor_history/manifests/market_201[0-9].json
-            /data/kis_investor_history/manifests/market_202[0-4].json
             /data/historical_krx_2010_2014/market_201[0-4].pkl.gz
             /data/market_201[5-9].pkl.gz
             /data/market_202[0-4].pkl.gz
@@ -63,18 +52,13 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: python -m pip install -q pandas==3.1.2 numpy==2.4.6 requests cryptography
-      - name: Install CPU training runtime
-        if: env.RESEARCH_MODE == 'seq200'
-        run: python -m pip install -q torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
-      - name: Install offline clustering runtime
-        if: env.RESEARCH_MODE == 'clusters' || env.RESEARCH_MODE == 'clusters100'
-        run: python -m pip install -q scikit-learn==1.8.0
       - name: Verify time boundaries and run regression tests
         working-directory: private
         run: |
           set -euo pipefail
+          test ! -d data/kis_investor_history
           test -z "$(find data -name 'market_202[56].*' -print -quit)"
-          test "$(find data -name 'market_*.pkl.gz' | wc -l)" -eq 45
+          test "$(find data -name 'market_*.pkl.gz' | wc -l)" -eq 30
           python -m unittest discover -s research/trend_change/tests >"$RUNNER_TEMP/checks.log" 2>&1 || {
             grep -Eo '^(FAIL|ERROR): test_[a-zA-Z0-9_]+' "$RUNNER_TEMP/checks.log" || true
             exit 1
@@ -84,36 +68,13 @@ jobs:
         working-directory: private
         run: |
           set -euo pipefail
-          export PILOT_SOURCE="$(git rev-parse HEAD)"
-          case "$RESEARCH_MODE" in
-            pilot) echo "CHECKPOINT_PREFIX=trend10-hmm-v1" >>"$GITHUB_ENV" ;;
-            inputs) echo "CHECKPOINT_PREFIX=trend-inputs-v1" >>"$GITHUB_ENV" ;;
-            inputs10) echo "CHECKPOINT_PREFIX=trend10-inputs-v1" >>"$GITHUB_ENV" ;;
-            separate10) echo "CHECKPOINT_PREFIX=trend10-separate-v1" >>"$GITHUB_ENV" ;;
-            major3) echo "CHECKPOINT_PREFIX=trend10-major3-v1" >>"$GITHUB_ENV" ;;
-            auto_flow) echo "CHECKPOINT_PREFIX=trend10-auto-v1" >>"$GITHUB_ENV" ;;
-            stage2) echo "CHECKPOINT_PREFIX=trend10-stage2-v1" >>"$GITHUB_ENV" ;;
-            seq200) echo "CHECKPOINT_PREFIX=trend10-seq200-v1" >>"$GITHUB_ENV" ;;
-            clusters) echo "CHECKPOINT_PREFIX=trend10-cluster-v1" >>"$GITHUB_ENV" ;;
-            clusters100) echo "CHECKPOINT_PREFIX=trend100-cluster-v1" >>"$GITHUB_ENV" ;;
-            *) exit 1 ;;
-          esac
-          cmd=(python -m research.trend_change.run --mode "$RESEARCH_MODE")
-          if [[ "$RESEARCH_MODE" == stage2 ]]; then
-            cmd=(python -m research.trend_change.two_stage)
-          elif [[ "$RESEARCH_MODE" == seq200 ]]; then
-            cmd=(python -m research.trend_change.sequence_run)
-          elif [[ "$RESEARCH_MODE" == clusters ]]; then
-            cmd=(python -m research.trend_change.flow_clusters)
-          elif [[ "$RESEARCH_MODE" == clusters100 ]]; then
-            cmd=(python -m research.trend_change.hundred_run)
-          fi
-          "${cmd[@]}" >"$RUNNER_TEMP/pilot.log" 2>&1 || {
-            grep -Eo '^(AssertionError|ImportError|KeyError|TypeError|RuntimeError|OverflowError|FileNotFoundError|ValueError|MemoryError|IndexError|AttributeError|ModuleNotFoundError):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/pilot.log" |
+          export STAGE1_SOURCE="$(git rev-parse HEAD)"
+          python -m research.trend_change.run >"$RUNNER_TEMP/stage1.log" 2>&1 || {
+            grep -Eo '^(AssertionError|ImportError|KeyError|TypeError|RuntimeError|OverflowError|FileNotFoundError|ValueError|MemoryError|IndexError|AttributeError|ModuleNotFoundError):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/stage1.log" |
               sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -6 || true
             exit 1
           }
-          grep -Ex 'PILOT_(ALREADY_SAVED|SAVED)' "$RUNNER_TEMP/pilot.log"
+          grep -Ex 'STAGE1_(ALREADY_SAVED|SAVED)' "$RUNNER_TEMP/stage1.log"
           git diff --quiet -- data
       - name: Save only the verified private research checkpoint
         working-directory: private
@@ -123,17 +84,17 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add --sparse -- research/trend_change/results/"$CHECKPOINT_PREFIX"-*.json >/dev/null 2>&1
           if git diff --cached --quiet; then
-            grep -qx PILOT_ALREADY_SAVED "$RUNNER_TEMP/pilot.log"
+            grep -qx STAGE1_ALREADY_SAVED "$RUNNER_TEMP/stage1.log"
             exit 0
           fi
           test "$(git diff --cached --name-only | wc -l)" -eq 1
           git diff --cached --name-only --diff-filter=A | grep -Eq "^research/trend_change/results/${CHECKPOINT_PREFIX}-[0-9a-f]{16}\.json$"
-          git commit -m 'Save independent KIS trend pilot models and development evaluation' >/dev/null
+          git commit -m 'Save KIS stage 1 price transitions and separate time validation' >/dev/null
           for attempt in 1 2 3 4; do
             git fetch origin main >/dev/null 2>&1
             git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
             if git push origin HEAD:main >/dev/null 2>&1; then
-              echo PRIVATE_PILOT_CHECKPOINT_SAVED
+              echo PRIVATE_STAGE1_CHECKPOINT_SAVED
               exit 0
             fi
             sleep "$((attempt * 4))"
