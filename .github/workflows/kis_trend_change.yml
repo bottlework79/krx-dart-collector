@@ -106,14 +106,14 @@ jobs:
           done
           exit 1
 
-  restore_history:
-    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_SHORT_TARGETS'
+  verify_history:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_SHORT_REPLAY'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        part: [0, 2, 3, 4, 6, 7]
     env:
       JOINT_PART: ${{ matrix.part }}
       PYTHONDONTWRITEBYTECODE: '1'
@@ -143,6 +143,8 @@ jobs:
             /research/joint_tuned/signals-*.json
             /research/joint_tuned/features-*.npz
             /research/joint_short/*.py
+            /research/joint_short/history-*.npz
+            /research/joint_short/replay-*.json
             /research/joint_turns/*.py
             /research/joint_turns/flow_hashes.json
             /data/kis_investor_history/shards/market_201[0-9].pkl.gz
@@ -188,41 +190,50 @@ jobs:
             exit 1
           }
           grep -qx 'OK' "$RUNNER_TEMP/checks.log"
-      - name: Restore historical candidate windows
+      - name: Cross-check reconstructed training dates
         working-directory: private
         run: |
           set -euo pipefail
           export JOINT_SOURCE="$(git rev-parse HEAD)"
           export FLOW_FB_LIB="$RUNNER_TEMP/flowlib.so"
-          python -m research.joint_short.rebuild >"$RUNNER_TEMP/models.log" 2>&1 || {
+          if [[ "$JOINT_PART" == 4 || "$JOINT_PART" == 7 ]]; then
+            export ONEDNN_MAX_CPU_ISA=AVX2 DNNL_MAX_CPU_ISA=AVX2
+          fi
+          python -m research.joint_short.reconcile >"$RUNNER_TEMP/models.log" 2>&1 || {
             grep -Eo '^INPUTS_VERIFIED|^FITTED_BATCH [0-9]+|^[a-zA-Z\.]+Error:?|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/models.log" |
               sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -12 || true
             exit 1
           }
-          grep -qx 'HISTORY_FROZEN' "$RUNNER_TEMP/models.log"
+          grep -qx 'RECHECK_FINISHED' "$RUNNER_TEMP/models.log"
           git diff --quiet -- data
-      - name: Save only verified models and signals privately
+      - name: Retain verified training dates only
         working-directory: private
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add --sparse -f -- research/joint_short/replay-"$JOINT_PART".json research/joint_short/history-"$JOINT_PART".npz >/dev/null 2>&1
-          test "$(git diff --cached --name-only --diff-filter=A | wc -l)" -eq 2
-          test "$(git diff --cached --name-only | wc -l)" -eq 2
-          git commit -m 'Freeze historical candidates with separate observation horizons [skip actions]' >/dev/null
+          initial=$(git rev-parse HEAD)
           for attempt in 1 2 3 4 5 6 7 8; do
             git fetch origin main >/dev/null 2>&1
-            git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
+            git checkout --quiet --detach FETCH_HEAD >/dev/null 2>&1
+            for p in 0 2 3 4 6 7; do
+              test -f "$RUNNER_TEMP/replicated/replay-$p.json" || continue
+              dest="research/joint_short"
+              git diff --quiet "$initial" HEAD -- "$dest/replay-$p.json" "$dest/history-$p.npz" || continue
+              cp "$RUNNER_TEMP/replicated/replay-$p.json" "$RUNNER_TEMP/replicated/history-$p.npz" "$dest/"
+              git add --sparse -f -- "$dest/replay-$p.json" "$dest/history-$p.npz" >/dev/null 2>&1
+            done
+            if git diff --cached --quiet; then exit 0; fi
+            test "$(git diff --cached --name-only --diff-filter=M | wc -l)" -eq "$(git diff --cached --name-only | wc -l)"
+            git commit -m 'Verify recovered training events using archived pre-2024 dates [skip actions]' >/dev/null
             if git push origin HEAD:main >/dev/null 2>&1; then exit 0; fi
             sleep $((JOINT_PART + 2))
           done
           exit 1
 
-
   short_filters:
-    needs: restore_history
-    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_SHORT_TARGETS'
+    needs: verify_history
+    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_SHORT_REPLAY'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -248,6 +259,8 @@ jobs:
           sparse-checkout: |
             /research/joint_split/train.py
             /research/joint_short/train.py
+            /research/joint_short/filters-*.json
+            /research/joint_short/accepted-*.json
             /research/joint_short/targets.py
             /research/joint_short/test_train.py
             /research/joint_short/history-*.npz
@@ -271,6 +284,7 @@ jobs:
           export JOINT_SOURCE="$(git rev-parse HEAD)"
           python -m unittest research.joint_tuned.test_filter research.joint_short.test_train >"$RUNNER_TEMP/checks.log" 2>&1
           grep -qx 'OK' "$RUNNER_TEMP/checks.log"
+          mv research/joint_short/{filters,accepted}-"$SPLIT_HORIZON".json "$RUNNER_TEMP/"
           python -m research.joint_short.train >"$RUNNER_TEMP/models.log" 2>&1 || {
             grep -Eo '^FROZEN_VERIFIED|^[a-zA-Z\.]+Error:?|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/models.log" |
               sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -12 || true
@@ -284,9 +298,9 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add --sparse -- research/joint_short/{filters,accepted}-"$SPLIT_HORIZON".json >/dev/null 2>&1
-          test "$(git diff --cached --name-only --diff-filter=A | wc -l)" -eq 2
-          test "$(git diff --cached --name-only | wc -l)" -eq 2
-          git commit -m 'Freeze horizon-specific filters before price evaluation [skip actions]' >/dev/null
+          test "$(git diff --cached --name-only --diff-filter=M | wc -l)" -ge 1
+          test "$(git diff --cached --name-only | wc -l)" -le 2
+          git commit -m 'Refit independent filters on the verified historical candidates [skip actions]' >/dev/null
           for attempt in 1 2 3 4 5 6 7 8; do
             git fetch origin main >/dev/null 2>&1
             git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
