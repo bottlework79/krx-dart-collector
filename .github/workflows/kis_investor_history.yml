@@ -10,7 +10,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [auto, batch, plan, quality, pilot, gaps]
+        options: [auto, batch, plan, quality, pilot]
         default: auto
         description: "auto 누락분 보완, batch 지정 종목, pilot 시험 수집"
         required: true
@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   investor-history:
-    if: inputs.mode != 'gaps' && (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
+    if: (github.event_name != 'push' || (github.event.head_commit.message == 'RUN_KIS_INVESTOR_HISTORY_CONTINUOUS_20261120' || github.event.head_commit.message == 'RUN_KIS_INVESTOR_REGRESSION'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -224,158 +224,3 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --ref main \
             -f mode=auto -f year=2010 -f max_codes=100
           echo INVESTOR_HISTORY_NEXT_RUN_REQUESTED=true
-
-  historical-gaps:
-    outputs:
-      ready: ${{ steps.recovery.outputs.ready }}
-    if: (github.event_name == 'push' && (github.event.head_commit.message == 'KIS_GAPS_CHECK' || github.event.head_commit.message == 'KIS_GAPS_CONTINUE')) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'gaps')
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: main
-          path: private
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: true
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /collectors/price/kis*.py
-            /analysis/ml/kis_investor_history_probe.py
-            /validation/prices/test_kis_delisted.py
-            /data/adjusted_kis/auth/token.enc.json
-            /data/kis_delisted/
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Prepare history checks
-        run: python -m pip install -q 'pandas>=3,<4' numpy requests cryptography
-      - name: Verify and fetch missing history
-        working-directory: private
-        id: recovery
-        env:
-          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
-          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
-          CHECK_ONLY: ${{ github.event.head_commit.message == 'KIS_GAPS_CHECK' }}
-        run: |
-          set -eu
-          mode=continue
-          if test "$CHECK_ONLY" = true; then
-            mode=pilot
-            printf '%s\n' '/data/adjusted_kis/shards/market_201[5-9].pkl.gz' '/data/adjusted_kis/shards/market_202[0-6].pkl.gz' '/data/kis_investor_history/shards/market_201[5-9].pkl.gz' '/data/kis_investor_history/shards/market_202[0-6].pkl.gz' | git sparse-checkout add --stdin >/dev/null 2>&1
-          fi
-          python -m unittest validation.prices.test_kis_delisted >"$RUNNER_TEMP/checks.log" 2>&1
-          python -m collectors.price.kis_delisted "$mode" >"$RUNNER_TEMP/recovery.log" 2>&1
-          if test "$mode" = continue && python -c 'import json;d=json.load(open("data/kis_delisted/status.json"));exit(0 if d["pending"]==d["with_gaps"]==0 and d["expected"]==d["saved"] else 1)'; then
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Save private history checkpoint
-        if: always() && (steps.recovery.outcome == 'success' || steps.recovery.outcome == 'failure')
-        working-directory: private
-        id: saved
-        run: |
-          set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add --sparse -- data/kis_delisted >/dev/null
-          if test -f data/adjusted_kis/auth/token.enc.json; then
-            git add --sparse -- data/adjusted_kis/auth/token.enc.json >/dev/null
-          fi
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Checkpoint verified KIS history and diagnostics [skip actions]' >/dev/null 2>&1
-          for attempt in 1 2 3 4 5; do
-            if git fetch origin main >/dev/null 2>&1; then
-              git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
-              if git push origin HEAD:main >/dev/null 2>&1; then
-                echo 'saved=true' >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-            fi
-            sleep 5
-          done
-          exit 1
-      - name: Resume bounded batch after a saved checkpoint
-        if: success() && steps.recovery.outputs.more == 'true' && steps.saved.outputs.saved == 'true' && github.run_attempt == 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          # Only retry an initial connection timeout, never an ambiguous POST response.
-          for n in 1 2 3; do
-            if gh workflow run kis_investor_history.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=gaps 2>"$RUNNER_TEMP/start.err"; then exit 0; fi
-            grep -Eq '^Get .*dial tcp .*i/o timeout' "$RUNNER_TEMP/start.err" || exit 1
-            sleep 15
-          done
-          exit 1
-  offline-reconciliation:
-    needs: historical-gaps
-    if: always() && ((github.event_name == 'push' && github.event.head_commit.message == 'KIS_GAPS_VERIFY') || (needs.historical-gaps.result == 'success' && needs.historical-gaps.outputs.ready == 'true'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: bottlework79/krx-stock-data
-          ref: main
-          path: private
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: true
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /collectors/price/kis*.py
-            /analysis/ml/kis_investor_history_probe.py
-            /validation/prices/test_kis_delist*.py
-            /data/kis_delisted/
-            /data/adjusted_kis/shards/market_201[5-9].pkl.gz
-            /data/adjusted_kis/shards/market_202[0-6].pkl.gz
-            /data/adjusted_kis/manifests/market_201[5-9].json
-            /data/adjusted_kis/manifests/market_202[0-6].json
-            /data/kis_investor_history/shards/market_201[5-9].pkl.gz
-            /data/kis_investor_history/shards/market_202[0-6].pkl.gz
-            /data/kis_investor_history/manifests/market_201[5-9].json
-            /data/kis_investor_history/manifests/market_202[0-6].json
-            /data/kis_investor_history/reports/quality_201[5-9].json
-            /data/kis_investor_history/reports/quality_202[0-6].json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Prepare offline checks
-        run: python -m pip install -q 'pandas>=3,<4' numpy requests cryptography
-      - name: Validate staged data and re-read verified annual files
-        id: verify
-        working-directory: private
-        run: |
-          set -euo pipefail
-          python -m unittest validation.prices.test_kis_delisted validation.prices.test_kis_delist_events validation.prices.test_kis_delist_merge >"$RUNNER_TEMP/offline-tests.log" 2>&1
-          python -m collectors.price.kis_delist_finish >"$RUNNER_TEMP/offline-review.log" 2>&1
-          test -s data/kis_delisted/verified.json
-      - name: Save verified results or sanitized private diagnostic
-        if: always() && (steps.verify.outcome == 'success' || steps.verify.outcome == 'failure')
-        working-directory: private
-        env:
-          OUTCOME: ${{ steps.verify.outcome }}
-        run: |
-          set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if test "$OUTCOME" = success; then
-            git add --sparse -- data/kis_delisted/{by_symbol.csv,by_year.csv,unresolved.csv,verified.json,merge_*.json} >/dev/null 2>&1
-            for y in {2015..2026}; do
-              git add --sparse -- data/{adjusted_kis,kis_investor_history}/{shards/market_$y.pkl.gz,manifests/market_$y.json} data/kis_investor_history/reports/quality_$y.json >/dev/null 2>&1
-            done
-          else
-            test -f data/kis_delisted/finish_diagnostic.json || exit 1
-            git add --sparse -- data/kis_delisted/finish_diagnostic.json >/dev/null 2>&1
-          fi
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Record private KIS annual history reconciliation [skip actions]' >/dev/null 2>&1
-          for attempt in 1 2 3 4 5; do
-            if git fetch origin main >/dev/null 2>&1; then
-              git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
-              if git push origin HEAD:main >/dev/null 2>&1; then exit 0; fi
-            fi
-            sleep 10
-          done
-          exit 1
-# reconcile
