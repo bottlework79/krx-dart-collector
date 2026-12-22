@@ -105,3 +105,81 @@ jobs:
             sleep "$((attempt * 4))"
           done
           exit 1
+
+  weekly_compare:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_WEEKLY_MODELS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ['200-0', '200-1', '200-2', '200-3', '200-4', '200-5', '100-0', '100-1', '100-2', '100-3', '100-4', '100-5', '40-0', '40-1', '40-2', '40-3', '40-4', '40-5']
+    env:
+      WEEK_JOB: ${{ matrix.group }}
+      PYTHONDONTWRITEBYTECODE: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - name: Checkout private weekly research
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: 7ddb2ef7759ba8cf01ecd82c1beff310d3cb6424
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: true
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /research/weekly_models/*.py
+            /research/weekly_turns/*.py
+            /research/weekly_turns/weeks-*.json
+            /research/weekly_turns/candidates-*.json
+            /research/flow_turns/*.py
+            /research/trend_change/configs/stage1.json
+            /research/trend_change/stage1/
+            /research/price_states/*.py
+            /research/flow_states/*.py
+            /research/flow_states/forward.cpp
+            /research/flow_hsmm/*.py
+            /research/joint_turns/*.py
+            /research/joint_turns/flow_hashes.json
+            /research/joint_tuned/*.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install -q pandas==2.2.3 numpy==2.3.5 scikit-learn==1.8.0
+          python -m pip install -q torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+      - name: Fit weekly encoders and state detectors
+        working-directory: private
+        run: |
+          set -euo pipefail
+          test ! -d data
+          export JOINT_SOURCE="$(git rev-parse HEAD)"
+          export FLOW_FB_LIB="$RUNNER_TEMP/fb.so"
+          g++ -std=c++17 -O3 -fPIC -shared research/flow_states/forward.cpp -o "$FLOW_FB_LIB"
+          (python -m unittest research.weekly_models.test_encoders && python -m research.weekly_models.stage1) >"$RUNNER_TEMP/fit.log" 2>&1 || {
+            grep -Eo '^INPUTS_VERIFIED|^STATES_FROZEN|^OK$|^[a-zA-Z\.]+Error:?|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/fit.log" |
+              sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -16 || true
+            exit 1
+          }
+          grep -qx 'ARTIFACTS_VERIFIED' "$RUNNER_TEMP/fit.log"
+      - name: Save verified outputs privately
+        working-directory: private
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --sparse -f -- research/weekly_models/part-"$WEEK_JOB".json research/weekly_models/weights-"$WEEK_JOB".zlib >/dev/null 2>&1
+          test "$(git diff --cached --name-only --diff-filter=A | wc -l)" -eq 2
+          test "$(git diff --cached --name-only | wc -l)" -eq 2
+          git commit -m 'Freeze weekly neural representations and filtered states [skip actions]' >/dev/null
+          for attempt in {1..24}; do
+            git fetch origin main >/dev/null 2>&1
+            git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
+            if git push origin HEAD:main >/dev/null 2>&1; then exit 0; fi
+            sleep $((RANDOM % 8 + 2))
+          done
+          exit 1
