@@ -107,7 +107,7 @@ jobs:
           exit 1
 
   evaluate_value:
-    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_VALUE_AUDIT'
+    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_KIS_COMPARE_VALUE'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     strategy:
@@ -177,7 +177,7 @@ jobs:
           test -z "$(find data -name 'market_202[56].*' -print -quit)"
           test "$(find data -name 'market_*.pkl.gz' | wc -l)" -eq 45
           export JOINT_SOURCE="$(git rev-parse HEAD)"
-          (python -m unittest research.hsmm_value.test_train && python -m research.hsmm_value.train) >"$RUNNER_TEMP/fit.log" 2>&1 || {
+          (python -m unittest research.hsmm_value.test_train && python -m research.hsmm_value.classify) >"$RUNNER_TEMP/fit.log" 2>&1 || {
             grep -Eo '^INPUTS_VERIFIED|^HISTORY_VERIFIED|^MODEL_FROZEN|^[a-zA-Z\.]+Error:?|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/fit.log" |
               sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -12 || true
             exit 1
@@ -190,10 +190,10 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add --sparse -f -- research/hsmm_value/{model,predictions}-"$VALUE_MODEL".json >/dev/null 2>&1
+          git add --sparse -f -- research/hsmm_value/{model,predictions}-binary_"$VALUE_MODEL".json >/dev/null 2>&1
           test "$(git diff --cached --name-only --diff-filter=A | wc -l)" -eq 2
           test "$(git diff --cached --name-only | wc -l)" -eq 2
-          git commit -m 'Freeze sell-or-hold scores for independent evaluation [skip actions]' >/dev/null
+          git commit -m 'Freeze direction-only scores for independent evaluation [skip actions]' >/dev/null
           for attempt in 1 2 3 4 5 6; do
             git fetch origin main >/dev/null 2>&1
             git rebase --onto FETCH_HEAD HEAD^ >/dev/null 2>&1 || exit 1
