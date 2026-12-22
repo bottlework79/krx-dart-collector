@@ -299,7 +299,15 @@ jobs:
         if: success() && steps.recovery.outputs.more == 'true' && steps.saved.outputs.saved == 'true' && github.run_attempt == 1
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run kis_investor_history.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=gaps
+        run: |
+          set -eu
+          # Only retry an initial connection timeout, never an ambiguous POST response.
+          for n in 1 2 3; do
+            if gh workflow run kis_investor_history.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=gaps 2>"$RUNNER_TEMP/start.err"; then exit 0; fi
+            grep -Eq '^Get .*dial tcp .*i/o timeout' "$RUNNER_TEMP/start.err" || exit 1
+            sleep 15
+          done
+          exit 1
   offline-reconciliation:
     needs: historical-gaps
     if: always() && ((github.event_name == 'push' && github.event.head_commit.message == 'KIS_GAPS_VERIFY') || (needs.historical-gaps.result == 'success' && needs.historical-gaps.outputs.ready == 'true'))
