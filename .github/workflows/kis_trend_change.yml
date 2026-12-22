@@ -131,6 +131,11 @@ jobs:
             /research/trend_change/configs/stage1.json
             /research/trend_change/stage1/
             /research/price_states/train.py
+            /research/price_states/encoders.py
+            /research/flow_states/train.py
+            /research/flow_states/encoders.py
+            /research/flow_states/markov.py
+            /research/flow_hsmm/duration.py
             /research/weekly_turns/*.py
             /research/joint_turns/flow_hashes.json
             /data/kis_investor_history/shards/market_201[0-9].pkl.gz
