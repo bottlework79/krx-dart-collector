@@ -109,3 +109,90 @@ jobs:
             sleep "$((attempt * 4))"
           done
           exit 1
+
+  weekly-net:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'RUN_WEEKLY_NET_STUDY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: '92fbdccb74607284cd2778834f89e5f90b3033d9'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: true
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /config.py
+            /analysis/ml/*.py
+            /validation/ml/*.py
+            /collectors/price/kis*.py
+            /research/trend_change/
+            /research/weekly_turns/*.py
+            /research/weekly_daily/*.py
+            /research/joint_tuned/*.py
+            /research/ranking_af/*.py
+            /research/ranking_af/idx25.json
+            /research/ranking_af/results/v1/W100/progress.json
+            /research/ranking_af/results/v1/W100/h60_top20.models.json.gz
+            /research/ranking_af/results/w100_e_profile_v1/
+            /research/ranking_af/results/w100_onset_v1/audit.json
+            /research/weekly_strength/market.json
+            /research/weekly_combined/market_ohl.json
+            /data/kis_delisted/events.csv
+            /data/kis_delisted/events.source.json
+            /data/kis_delisted/sessions.json
+            /data/adjusted_kis/corporate_action_refresh_queue.json
+            /data/adjusted_kis/shards/market_201[0-9].pkl.gz
+            /data/adjusted_kis/shards/market_202[0-5].pkl.gz
+            /data/adjusted_kis/manifests/market_201[0-9].json
+            /data/adjusted_kis/manifests/market_202[0-5].json
+            /data/kis_investor_history/shards/market_201[0-9].pkl.gz
+            /data/kis_investor_history/shards/market_202[0-5].pkl.gz
+            /data/kis_investor_history/manifests/market_201[0-9].json
+            /data/kis_investor_history/manifests/market_202[0-5].json
+            /data/historical_krx_2010_2014/market_201[0-4].pkl.gz
+            /data/market_201[5-9].pkl.gz
+            /data/market_202[0-5].pkl.gz
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare offline environment
+        run: python -m pip install -q 'pandas>=3,<4' numpy==2.4.6 lightgbm==4.6.0 requests cryptography 'scikit-learn==1.8.0'
+      - name: Verify calendar boundaries and regression checks
+        working-directory: private
+        run: |
+          set -euo pipefail
+          test -z "$(find data -name 'market_2026.*' -print -quit)"
+          test "$(find data -name 'market_*.pkl.gz' | wc -l)" -eq 48
+          python -m unittest research.ranking_af.test_panel research.ranking_af.test_market research.ranking_af.test_review research.ranking_af.test_ties research.ranking_af.test_learner >"$RUNNER_TEMP/qa.log" 2>&1 || {
+            grep -Eo '^(FAIL|ERROR): [a-zA-Z0-9_.]+' "$RUNNER_TEMP/qa.log" || true
+            exit 1
+          }
+          python -m research.ranking_af.weekly_net --smoke >"$RUNNER_TEMP/modelcheck.log" 2>&1 || {
+            grep -Eo '^[a-zA-Z0-9_.]*(Error|Exception):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/modelcheck.log" |
+              sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -10 || true
+            exit 1
+          }
+          grep -qx 'OK' "$RUNNER_TEMP/qa.log"
+          grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/qa.log"
+      - name: Build complete exchange weeks in private checkout
+        working-directory: private
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          export STUDY_HEAD="$(git rev-parse HEAD)"
+          python -m research.ranking_af.weekly_net --publish-private >"$RUNNER_TEMP/check.log" 2>&1 || {
+            grep -Eo '^[a-zA-Z0-9_.]*(Error|Exception):|^  File ".*", line [0-9]+,' "$RUNNER_TEMP/check.log" |
+              sed -E 's/^  File ".*", line ([0-9]+),/line \1/' | tail -12 || true
+            exit 1
+          }
+          git diff --quiet -- data
+          echo CHECKPOINT_COMPARISON_VERIFIED
