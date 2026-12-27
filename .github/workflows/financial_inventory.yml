@@ -1,0 +1,55 @@
+name: Private annual input inventory
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Stage 2 Private Financial Audit (public runner)"]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/financial_inventory.yml']
+permissions:
+  contents: read
+concurrency:
+  group: private-annual-input-inventory
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: audit-stage2-2015-v94-20261212
+          sparse-checkout: |
+            validation/financials/stage2_inventory.py
+            data/validation/annual_inventory
+          sparse-checkout-cone-mode: false
+      - name: Check trusted production snapshot and save private report
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          exec >"$RUNNER_TEMP/inventory.log" 2>&1
+          git fetch --filter=blob:none --depth=1 --no-tags origin refs/heads/main
+          rev=$(git rev-parse FETCH_HEAD)
+          db=data/financial_inputs/2015.pkl.gz
+          script=validation/financials/stage2_inventory.py
+          dest=data/validation/annual_inventory/$rev
+          if [[ -f "$dest/summary.json" && "$GITHUB_EVENT_NAME" == workflow_run ]]; then exit 0; fi
+          git show "$rev:$db" > "$RUNNER_TEMP/input.gz"
+          python3 -I "$script" "$RUNNER_TEMP/input.gz" "$dest" "$rev"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$dest"
+          git diff --cached --quiet && exit 0
+          git commit -m "Save annual input checks for $rev [skip actions]"
+          for i in 1 2 3; do
+            git push origin HEAD:refs/heads/audit-stage2-2015-v94-20261212 && exit 0
+            git fetch --deepen=30 origin refs/heads/audit-stage2-2015-v94-20261212
+            git rebase FETCH_HEAD
+          done
+          exit 1
