@@ -1,5 +1,7 @@
 name: Private annual input repair
 on:
+  schedule:
+    - cron: "37 17 * * *"
   workflow_dispatch:
     inputs:
       apply:
@@ -21,7 +23,7 @@ jobs:
     timeout-minutes: 95
     env:
       APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'push' && github.event.head_commit.message == 'Start verified private annual repair')) && 'true' || 'false' }}
-      LIMIT: '6'
+      LIMIT: ${{ github.event_name == 'push' && '6' || '25' }}
       BRANCH: audit-stage2-2015-v94-20261212
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +74,9 @@ jobs:
           db=data/financial_inputs/2015.pkl.gz
           if ! git diff --quiet -- "$db"; then
             test "$APPLY" = true
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              python -c 'import json,os,sys; a=json.load(open(os.environ["REPORT"]+"/audit.json")); sys.exit(0 if a["changed"]==4 and all(x.get("fields",["parent_net_income"])==["parent_net_income"] for x in a["records"]) else 1)'
+            fi
             git add -- "$db"
             test "$(git diff --cached --name-only)" = "$db"
             python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > "$REPORT/post-tests.log" 2>&1
@@ -96,6 +101,7 @@ jobs:
           if [[ ! -f "$dest/success" ]]; then
             tail -c 3000 "$RUNNER_TEMP/repair.log" | grep -E '^  File |^[A-Za-z]+Error:' | cut -d: -f1 > "$dest/error.txt" || true
           fi
+          if [[ -f "$dest/success" && "$GITHUB_EVENT_NAME" == schedule ]] && python -c 'import json,sys;sys.exit(int(json.load(open(sys.argv[1]))["eligible"]!=0))' "$dest/audit.json"; then exit 0; fi
           git add -f --sparse -- "$dest"
           if [[ -f "$dest/success" && "$APPLY" = true && -f "$folder/processed.json" ]]; then
             git add -f --sparse -- "$folder/processed.json"
