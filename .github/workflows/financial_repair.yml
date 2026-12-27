@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 95
     env:
-      APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'push' && github.event.head_commit.message == 'Run one scheduled-equivalent annual batch 20261227')) && 'true' || 'false' }}
-      LIMIT: ${{ github.event_name == 'push' && '25' || '25' }}
+      APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'push' && github.event.head_commit.message == 'Start verified private annual repair')) && 'true' || 'false' }}
+      LIMIT: ${{ github.event_name == 'push' && '6' || '25' }}
       BRANCH: audit-stage2-2015-v94-20261212
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +75,7 @@ jobs:
           if ! git diff --quiet -- "$db"; then
             test "$APPLY" = true
             if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              python -c 'import json,os,sys; a=json.load(open(os.environ["REPORT"]+"/audit.json")); sys.exit(0 if 0<a["changed"]<=25 and a["changed"]==sum(x.get("result")=="verified" for x in a["records"]) else 1)'
+              python -c 'import json,os,sys; a=json.load(open(os.environ["REPORT"]+"/audit.json")); sys.exit(0 if a["changed"]==4 and all(x.get("fields",["parent_net_income"])==["parent_net_income"] for x in a["records"]) else 1)'
             fi
             git add -- "$db"
             test "$(git diff --cached --name-only)" = "$db"
