@@ -1,0 +1,107 @@
+name: Private annual input repair
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        type: boolean
+        default: false
+        description: Apply reproduced exact additions
+  push:
+    branches: [main]
+    paths: ['.github/workflows/financial_repair.yml']
+permissions:
+  contents: read
+concurrency:
+  group: private-annual-repair
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    env:
+      APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply && 'true' || 'false' }}
+      LIMIT: '15'
+      BRANCH: audit-stage2-2015-v94-20261212
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: production
+          ref: main
+          sparse-checkout: |
+            collectors
+            analysis/financials
+            validation/financials
+            data/financial_statements/2015.pkl.gz
+            data/financial_inputs/2015.pkl.gz
+            config.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: audit
+          ref: ${{ env.BRANCH }}
+          sparse-checkout: |
+            validation/financials/stage2_inventory.py
+            validation/financials/stage2_repair.py
+            data/validation/annual_repair/processed.json
+          sparse-checkout-cone-mode: false
+      - name: Validate fresh documents and reproduce eligible additions
+        working-directory: production
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export REV=$(git rev-parse HEAD)
+          export REPORT="$GITHUB_WORKSPACE/audit/data/validation/annual_repair/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$REPORT"
+          exec >"$RUNNER_TEMP/repair.log" 2>&1
+          echo "$REV" > "$REPORT/base"
+          git -C ../audit rev-parse HEAD > "$REPORT/tools"
+          git -C ../audit sparse-checkout add '/data/validation/annual_repair/'"$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"'/'
+          python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > "$REPORT/tests.log" 2>&1
+          export PYTHONPATH="$PWD"
+          python ../audit/validation/financials/stage2_repair.py
+          db=data/financial_inputs/2015.pkl.gz
+          if ! git diff --quiet -- "$db"; then
+            test "$APPLY" = true
+            git add -- "$db"
+            test "$(git diff --cached --name-only)" = "$db"
+            python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > "$REPORT/post-tests.log" 2>&1
+            git diff --quiet -- "$db"
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Apply verified annual inputs from $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT [skip actions]"
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$REV"
+            git push origin HEAD:refs/heads/main
+            git rev-parse HEAD > "$REPORT/applied"
+          fi
+          touch "$REPORT/success"
+      - name: Record private audit trail
+        if: always()
+        working-directory: audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec >"$RUNNER_TEMP/repair-save.log" 2>&1
+          folder=data/validation/annual_repair
+          dest="$folder/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$dest"
+          rm -f "$dest/candidate.gz"
+          if [[ ! -f "$dest/success" ]]; then
+            tail -c 3000 "$RUNNER_TEMP/repair.log" | grep -E '^  File |^[A-Za-z]+Error:' | cut -d: -f1 > "$dest/error.txt" || true
+          fi
+          git add -f --sparse -- "$dest"
+          if [[ -f "$dest/success" && "$APPLY" = true && -f "$folder/processed.json" ]]; then
+            git add -f --sparse -- "$folder/processed.json"
+          fi
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Save private repair checks $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT [skip actions]"
+          for i in 1 2 3; do
+            git push origin HEAD:"$BRANCH" && exit 0
+            git fetch --deepen=30 origin "$BRANCH"
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com rebase FETCH_HEAD
+          done
+          exit 1
