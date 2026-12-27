@@ -20,8 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 95
     env:
-      APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply && 'true' || 'false' }}
-      LIMIT: '15'
+      APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'push' && github.event.head_commit.message == 'Start verified private annual repair')) && 'true' || 'false' }}
+      LIMIT: '5'
       BRANCH: audit-stage2-2015-v94-20261212
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +47,7 @@ jobs:
           sparse-checkout: |
             validation/financials/stage2_inventory.py
             validation/financials/stage2_repair.py
+            validation/financials/test_stage2_repair.py
             data/validation/annual_repair/processed.json
           sparse-checkout-cone-mode: false
       - name: Validate fresh documents and reproduce eligible additions
@@ -63,9 +64,10 @@ jobs:
           exec >"$RUNNER_TEMP/repair.log" 2>&1
           echo "$REV" > "$REPORT/base"
           git -C ../audit rev-parse HEAD > "$REPORT/tools"
-          git -C ../audit sparse-checkout add '/data/validation/annual_repair/'"$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"'/'
+
           python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests > "$REPORT/tests.log" 2>&1
           export PYTHONPATH="$PWD"
+          python -m unittest discover -s ../audit/validation/financials -p test_stage2_repair.py > "$REPORT/repair-tests.log" 2>&1
           python ../audit/validation/financials/stage2_repair.py
           db=data/financial_inputs/2015.pkl.gz
           if ! git diff --quiet -- "$db"; then
