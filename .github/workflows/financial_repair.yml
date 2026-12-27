@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 95
     env:
       APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'push' && github.event.head_commit.message == 'Start verified private annual repair')) && 'true' || 'false' }}
-      LIMIT: '5'
+      LIMIT: '6'
       BRANCH: audit-stage2-2015-v94-20261212
     steps:
       - uses: actions/checkout@v4
