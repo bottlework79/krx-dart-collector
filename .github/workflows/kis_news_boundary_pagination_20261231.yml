@@ -75,10 +75,17 @@ jobs:
               d,h=anchor.strftime('%Y%m%d'),anchor.strftime('%H%M%S')
               params={'FID_NEWS_OFER_ENTP_CODE':prov,'FID_COND_MRKT_CLS_CODE':'','FID_INPUT_ISCD':code,'FID_TITL_CNTT':'','FID_INPUT_DATE_1':('00'+d if padded else d),'FID_INPUT_HOUR_1':('0000'+h if padded else h),'FID_RANK_SORT_CLS_CODE':rank,'FID_INPUT_SRNO':srno}
               headers={**base_headers,'tr_cont':cont}
-              try:
-                  resp=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=15)
-              except requests.RequestException as exc:
-                  emit('ERROR',{'label':label,'transport':type(exc).__name__}); raise SystemExit(2)
+              resp=None
+              for retry in range(3):
+                  try:
+                      resp=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=(20,30))
+                      if resp.status_code not in (500,502,503,504): break
+                      if retry<2: time.sleep(3*(retry+1))
+                  except requests.RequestException as exc:
+                      emit('RETRY',{'label':label,'attempt':retry+1,'transport':type(exc).__name__})
+                      if retry<2: time.sleep(3*(retry+1))
+              if resp is None:
+                  emit('ERROR',{'label':label,'transport':'retry_exhausted'}); raise SystemExit(2)
               try: p=resp.json()
               except ValueError: p={}
               if not isinstance(p,dict): p={}
