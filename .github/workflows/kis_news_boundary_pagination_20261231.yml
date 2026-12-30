@@ -12,7 +12,7 @@ concurrency:
 jobs:
   probe:
     if: github.run_attempt == 1
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
               resp=None
               for retry in range(2):
                   try:
-                      resp=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=(8,20),allow_redirects=False)
+                      resp=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=(12,25),allow_redirects=False)
                       if resp.status_code not in (502,503,504): break
                       if retry<1: time.sleep(3*(retry+1))
                   except requests.RequestException as exc:
