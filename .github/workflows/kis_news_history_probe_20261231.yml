@@ -21,7 +21,7 @@ jobs:
           ref: main
           path: private
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: false
+          persist-credentials: true
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /collectors/price/kis_client.py
@@ -38,21 +38,42 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
         run: |
           python - <<'PY'
-          import json,re,time,sys
+          import json,re,time,sys,subprocess
           from datetime import datetime,timezone,timedelta
           import requests
-          from collectors.price.kis_client import BASE,CACHE,require,_fernet,_read_cache
+          from collectors.price.kis_client import BASE,CACHE,require,get_token
+          session=requests.Session()
+          def git(*args,check=True):
+              return subprocess.run(['git',*args],check=check,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60).returncode
           try:
               key,secret=require('KIS_APP_KEY'),require('KIS_APP_SECRET')
-              token=_read_cache(CACHE,_fernet(key,secret),datetime.now(timezone.utc))
+              token=get_token(session,key,secret,log_reuse=True)
+              # Only the encrypted authentication checkpoint may change. No news or stock data is written.
+              git('add','-f','--',str(CACHE))
+              staged=subprocess.check_output(['git','diff','--cached','--name-only'],text=True,timeout=30).splitlines()
+              if staged:
+                  if staged!=[str(CACHE)]: raise RuntimeError('unexpected_stage')
+                  git('config','user.name','github-actions[bot]')
+                  git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
+                  git('commit','-m','Checkpoint encrypted KIS auth for read-only news probe')
+                  saved=False
+                  for attempt in range(3):
+                      if git('fetch','origin','main',check=False)==0:
+                          if git('rebase','--onto','FETCH_HEAD','HEAD^',check=False)!=0:
+                              git('rebase','--abort',check=False)
+                              raise RuntimeError('auth_checkpoint_conflict')
+                          if git('push','origin','HEAD:main',check=False)==0:
+                              saved=True
+                              break
+                      time.sleep(3)
+                  if not saved: raise RuntimeError('auth_checkpoint_push_failed')
+                  print('NEWS_PROBE_ENCRYPTED_AUTH_CHECKPOINT_SAVED=true',flush=True)
+              else:
+                  print('NEWS_PROBE_ENCRYPTED_AUTH_CHECKPOINT_UNCHANGED=true',flush=True)
           except Exception as e:
-              print('NEWS_PROBE_AUTH_CACHE_ERROR='+type(e).__name__,flush=True)
+              print('NEWS_PROBE_AUTH_OR_CHECKPOINT_ERROR='+type(e).__name__,flush=True)
               sys.exit(1)
-          if not token:
-              print('NEWS_PROBE_SKIPPED_NO_VALID_EXISTING_TOKEN=true',flush=True)
-              sys.exit(1)
-          print('NEWS_PROBE_AUTH=reused_existing_token_no_issuance',flush=True)
-          session=requests.Session()
+          print('NEWS_PROBE_AUTH=ready',flush=True)
           headers={'authorization':'Bearer '+token,'appkey':key,'appsecret':secret,'tr_id':'FHKST01011800','custtype':'P','content-type':'application/json','tr_cont':''}
           today=datetime.now(timezone(timedelta(hours=9))).date()
           def safe_code(s):
@@ -110,5 +131,5 @@ jobs:
           for d in ['20240628','20190628','20160630']:
               date_probe('000660',d)
           print('NEWS_PROBE_TOTAL_REQUESTS='+str(n),flush=True)
-          print('NEWS_PROBE_FINISHED_NO_WRITES=true',flush=True)
+          print('NEWS_PROBE_FINISHED_NO_NEWS_OR_STOCK_DATA_WRITES=true',flush=True)
           PY
