@@ -87,13 +87,13 @@ jobs:
               except ValueError: return None
               return s
           n=0
-          def probe(code,day='',padded=False):
+          def probe(code,day='',padded=False,hour_override=None):
               global n
               if n: time.sleep(1)
               n+=1
-              hour='235959' if day else ''
+              hour=hour_override if hour_override is not None else ('235959' if day else '')
               params={'FID_NEWS_OFER_ENTP_CODE':'','FID_COND_MRKT_CLS_CODE':'','FID_INPUT_ISCD':code,'FID_TITL_CNTT':'','FID_INPUT_DATE_1':('00'+day if padded and day else day),'FID_INPUT_HOUR_1':('0000'+hour if padded and hour else hour),'FID_RANK_SORT_CLS_CODE':'','FID_INPUT_SRNO':''}
-              result={'symbol':code or 'ALL','requested':day or 'CURRENT','format':'padded' if padded else 'standard'}
+              result={'symbol':code or 'ALL','requested':day or 'CURRENT','format':'padded' if padded else 'standard','requested_hour':hour}
               try:
                   response=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=15)
                   result['http']=response.status_code
@@ -108,6 +108,8 @@ jobs:
                   dated=[(norm_date(r.get('data_dt')),r) for r in titles]
                   dated=[(d,r) for d,r in dated if d]
                   dates=[d for d,r in dated]
+                  timestamps=[d+str(r.get('data_tm') or '')[-6:] for d,r in dated if re.fullmatch(r'(?:0000)?\d{6}',str(r.get('data_tm') or ''))]
+                  result.update(min_timestamp=min(timestamps,default=None),max_timestamp=max(timestamps,default=None))
                   target=day or today.strftime('%Y%m%d')
                   low=(datetime.strptime(target,'%Y%m%d')-timedelta(days=90)).strftime('%Y%m%d')
                   result.update(raw_rows=len(rows),headline_rows=len(titles),dated_rows=len(dates),min_date=min(dates,default=None),max_date=max(dates,default=None),on_date=sum(d==target for d in dates),within_prior_90d=sum(low<=d<=target for d in dates),after_request=sum(d>target for d in dates),symbol_matches=sum(any(str(r.get('iscd'+str(i),'')).strip()==code for i in range(1,6)) for r in titles) if code else None,source_present=sum(bool(str(r.get('dorg') or '').strip()) for r in titles),serial_present=sum(bool(str(r.get('cntt_usiq_srno') or '').strip()) for r in titles))
@@ -122,14 +124,16 @@ jobs:
               r=probe(code,day)
               if r.get('within_prior_90d',0)==0 or r.get('after_request',0)>0:
                   probe(code,day,True)
-          # Current positive controls + two well-covered liquid stocks; progressively older dates.
-          probe('')
-          probe('005930')
-          probe('000660')
-          for d in ['20261230','20261201','20260930','20251230','20240628','20190628','20160630']:
-              date_probe('005930',d)
-          for d in ['20240628','20190628','20160630']:
-              date_probe('000660',d)
+          # Unfiltered market history to check whether symbol-filtered zero rows reflect a broader retention limit.
+          for d in ['20160630','20190628','20201231','20211230','20221229','20230103','20230331','20230419','20230630','20240628']:
+              r=probe('',d)
+              if d in ['20160630','20190628'] and r.get('headline_rows',0)==0:
+                  probe('',d,True)
+          for d in ['20221229','20230103','20230331','20230419','20230630']:
+              probe('005930',d)
+          # Verify time cursor behavior without issuing continuation queries or storing titles.
+          probe('','20261230',hour_override='235959')
+          probe('','20261230',hour_override='120000')
           print('NEWS_PROBE_TOTAL_REQUESTS='+str(n),flush=True)
           print('NEWS_PROBE_FINISHED_NO_NEWS_OR_STOCK_DATA_WRITES=true',flush=True)
           PY
