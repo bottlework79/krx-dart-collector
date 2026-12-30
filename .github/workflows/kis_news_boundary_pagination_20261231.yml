@@ -13,7 +13,7 @@ jobs:
   probe:
     if: github.run_attempt == 1
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 9
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,7 +55,7 @@ jobs:
           session=requests.Session()
           base_headers={'authorization':'Bearer '+token,'appkey':key,'appsecret':secret,'tr_id':'FHKST01011800','custtype':'P','content-type':'application/json'}
           requests_done=0
-          MAX_REQUESTS=145
+          MAX_REQUESTS=410
           def safe_code(x):
               x=str(x or '').strip()[:32]
               return x if re.fullmatch(r'[A-Za-z0-9_-]*',x) else 'non_code'
@@ -70,7 +70,7 @@ jobs:
           def get_page(label,anchor,*,cont='',srno='',rank='',prov='',code='',padded=False,against=None,allow_error=False):
               global requests_done
               if requests_done>=MAX_REQUESTS: raise RuntimeError('request_budget')
-              if requests_done: time.sleep(.26)
+              if requests_done: time.sleep(.18)
               requests_done+=1
               d,h=anchor.strftime('%Y%m%d'),anchor.strftime('%H%M%S')
               params={'FID_NEWS_OFER_ENTP_CODE':prov,'FID_COND_MRKT_CLS_CODE':'','FID_INPUT_ISCD':code,'FID_TITL_CNTT':'','FID_INPUT_DATE_1':('00'+d if padded else d),'FID_INPUT_HOUR_1':('0000'+h if padded else h),'FID_RANK_SORT_CLS_CODE':rank,'FID_INPUT_SRNO':srno}
@@ -121,112 +121,77 @@ jobs:
               status.update(kinds=dict(content),categories=dict(cats),raw=len(raw),valid=len(rows),invalid=invalid,future=future,missing_id=missing_id,unique=len(ids),id_duplicates=collisions,oldest=oldest.isoformat() if oldest else None,newest=newest.isoformat() if newest else None,at_anchor=at_anchor,at_oldest=sum(t==oldest for t in times),desc_time=desc,providers=dict(counts),provider_matches=counts.get(prov,0) if prov else None,code_matches=sum(code in r[3] for r in rows) if code else None)
               if against is not None:
                   prior_ids={r[1] for r in against}; status.update(overlap=len(ids & prior_ids),new_ids=len(ids-prior_ids),same_ids=ids==prior_ids,same_second_new=sum(r[0]==anchor and r[1] not in prior_ids for r in rows))
-              if label in ('news_first_second','news_prior_second','news_padded_first','news_padded_prior','noon_initial','noon_serial','media_clock','news_day') or label.startswith('inspect'):
+              if label=='daily':
+                  if requests_done%25==0: emit('DAY_PROGRESS',dict(pages=requests_done,oldest=status['oldest']))
+              elif label in ('news_first_second','news_prior_second','news_padded_first','news_padded_prior','noon_initial','noon_serial','media_clock','news_day') or label.startswith('inspect'):
                   emit('PAGE',status)
               else:
                   emit('ROW',[label,d+h,prov,len(rows),status['oldest'],status['newest'],status['providers'],status['future'],status['missing_id'],status['invalid']])
               return rows,status
           def eod(d): return datetime.combine(d,datetime.max.time()).replace(microsecond=0)
           def day(text): return date.fromisoformat(text)
-          # Identify general-media providers separately from exchange disclosures.
-          media=set('2456789ABCDOUVSXZd')
-          def ismedia(r): return r[2] in media
-          def mediacount(rows): return sum(ismedia(r) for r in rows)
-          def distinct(rows): return {r[1] for r in rows}
-          def compact(t): return t.isoformat() if t else None
-          def window(rows):
-              return [compact(min((r[0] for r in rows),default=None)),compact(max((r[0] for r in rows),default=None))]
-          def mediaquery(t,provider_code='',label='media_probe',pad=False):
-              rows,s=get_page(label,t,prov=provider_code,padded=pad,allow_error=bool(provider_code))
-              if provider_code and (s.get("http")!=200 or s.get("rt_cd")!="0"): emit("PROV_FAIL",provider_code); return []
-              if provider_code and any(r[2]!=provider_code for r in rows):
-                  emit('MISMATCH',dict(requested=provider_code,providers=s['providers']))
-              return [r for r in rows if ismedia(r) and (not provider_code or r[2]==provider_code)]
-          start_timer=time.monotonic()
-          # Confirm first non-disclosure date and the date before. Sample several different calendar points.
-          check_dates=['2020-01-03','2024-12-30','2025-06-30','2025-09-30','2025-11-30','2025-12-30','2026-01-02','2026-06-25']
-          memo={}
-          def test_day(d):
-              if d not in memo: memo[d]=mediaquery(eod(d),'','news_day')
-              return bool(memo[d])
-          for s in check_dates: test_day(day(s))
-          yes=[d for d,v in memo.items() if v]
-          if not yes: emit('STOP','no_media_detected'); sys.exit(2)
-          hi=min(yes); lo=max(d for d,v in memo.items() if d<hi and not v)
-          while (hi-lo).days>1:
-              mid=lo+timedelta(days=(hi-lo).days//2)
-              if test_day(mid): hi=mid
-              else: lo=mid
-          for delta in [-4,-3,-2,-1,0,1,2,3,4]:
-              test_day(hi+timedelta(days=delta))
-          emit('MEDIA_DAY',dict(first=hi.isoformat(),prior=lo.isoformat(),checked=len(memo),source_counts=dict(collections.Counter(r[2] for r in memo[hi]))))
-          # A filter on each of the media codes can detect an isolated stored feed earlier than the overall busy-date boundary.
-          prior_evidence={}
-          tested=[]
-          for p in sorted(media):
-              rows=mediaquery(eod(hi-timedelta(days=1)),p,'provider_day_before')
-              tested.append(p)
-              if rows: prior_evidence[p]=window(rows)
-          emit('EARLIER_MEDIA',dict(providers_checked=tested,older=prior_evidence))
-          # Find the earliest media second on the first observed date. Check nearby times.
-          base=datetime.combine(hi,datetime.min.time()); upper=int((min(r[0] for r in memo[hi])-base).total_seconds())
-          lower=0
-          while upper-lower>1:
-              mid=(upper+lower)//2
-              rows=mediaquery(base+timedelta(seconds=mid),'','media_clock')
-              target=[r for r in rows if r[0].date()==hi]
-              if target: upper=int((min(r[0] for r in target)-base).total_seconds())
-              else: lower=mid
-          t=base+timedelta(seconds=upper)
-          early=mediaquery(t,'','news_first_second')
-          before=mediaquery(t-timedelta(seconds=1),'','news_prior_second')
-          pad_first=mediaquery(t,'','news_padded_first',True)
-          pad_prior=mediaquery(t-timedelta(seconds=1),'','news_padded_prior',True)
-          emit('MEDIA_SECOND',dict(target=t.isoformat(),at_target=sum(r[0]==t for r in early),prior=len(before),same_padded_first=distinct(early)==distinct(pad_first),same_padded_prior=distinct(before)==distinct(pad_prior),providers=dict(collections.Counter(r[2] for r in early))))
-          # Use the same second plus serial when a timestamp boundary is saturated.
-          tied=datetime(2026,12,30,12,0,0)
-          first,st=get_page('noon_initial',tied)
-          second,st=get_page('noon_serial',tied,srno=first[-1][1],against=first)
-          noon=[r for r in first+second if r[0]==tied]
-          noon_ids=distinct(noon)
-          separate=set(); saturated=[]; checked=[]; mixup=[]
-          for p in sorted(media|set(r[2] for r in noon)):
-              rows,st=get_page('noon_split',tied,prov=p,allow_error=True)
-              if st['http']!=200 or any(r[2]!=p for r in rows): mixup.append(p); continue
-              checked.append(p)
-              at=[r for r in rows if r[0]==tied]
-              if len(at)>=40: saturated.append(p)
-              separate.update(distinct(at))
-          emit('TIE_XCHECK',dict(p1=len(distinct(first)),p2_same_second=len(distinct([r for r in second if r[0]==tied])),p2_new_at_tie=len(noon_ids-distinct(first)),serial_unique=len(noon_ids),provider_unique=len(separate),provider_only=len(separate-noon_ids),serial_only=len(noon_ids-separate),saturated=saturated,checked=checked,mismatch=mixup))
-          # Walk a whole historic trading day and one busy contemporary time interval with ID continuity checks.
-          def crawl(label,end,start,cap):
-              cursor=end; visited=set(); seen={}; serial_cursor=''
-              accepted=0; rejected=0; lead=0; pages=0; complete=False; same_timestamp_pages=0; overlap=[]; badorder=0
-              started=time.monotonic()
-              for i in range(cap):
-                  if (cursor,serial_cursor) in visited:
-                      emit('STALL',label); break
-                  visited.add((cursor,serial_cursor))
-                  rows,st=get_page(label,cursor,srno=serial_cursor)
-                  pages+=1
-                  rejected+=st['future']+st['missing_id']
-                  if not st['desc_time']: badorder+=1
-                  if not rows: complete=not st['future']; break
-                  included=[r for r in rows if start<=r[0]<=end]
-                  prior=len(seen); accepted+=len(included)
-                  for r in included: seen[r[1]]=r
-                  overlap.append(len(included)-(len(seen)-prior))
-                  if min(r[0] for r in rows)<start or st['raw']<40:
-                      complete=True; break
-                  oldest=min(r[0] for r in rows)
-                  if oldest==cursor:
-                      same_timestamp_pages+=1
-                      serial_cursor=rows[-1][1]
+          # Test the day without writing any titles or IDs to disk or logs.
+          def sweep(target, budget=350):
+              start=datetime.combine(target,datetime.min.time())
+              end=start+timedelta(days=1)-timedelta(seconds=1)
+              cursor=end; srno=''
+              ticks=set(); ties=[]; holes=[]; cancel=''
+              seen={}; duplicates=0; mixed_order=0; later=0; missing=0; valid=0; repeated=0
+              count_by_source=collections.Counter(); across=0; start_time=time.monotonic()
+              for page in range(1,budget+1):
+                  if (cursor,srno) in ticks:
+                      cancel='repeated_cursor'; break
+                  ticks.add((cursor,srno))
+                  rows,meta=get_page('daily',cursor,srno=srno)
+                  if not meta['desc_time']: mixed_order+=1
+                  later+=meta['future']
+                  missing+=meta['missing_id']+meta['invalid']
+                  if not rows: cancel='empty_or_invalid'; break
+                  accepted=[r for r in rows if start<=r[0]<=end]
+                  valid+=len(accepted)
+                  prev_count=len(seen)
+                  for r in accepted:
+                      if r[1] in seen:
+                          duplicates+=1
+                          if seen[r[1]][0]!=r[0] or seen[r[1]][2]!=r[2]: repeated+=1
+                      else:
+                          seen[r[1]]=r
+                          count_by_source[r[2]]+=1
+                  min_time=min(r[0] for r in rows)
+                  if min_time<start:
+                      cancel='reached_prior_day'; break
+                  if meta['raw']<40:
+                      cancel='short_response'; break
+                  if min_time==cursor:
+                      srno=rows[-1][1]
+                      ties.append([cursor.strftime('%H%M%S'),len(rows)])
+                  elif min_time<cursor:
+                      srno=''
+                      cursor=min_time
                   else:
-                      serial_cursor=''
-                  cursor=oldest
-              emit('SCAN',dict(label=label,pages=pages,valid_seen=accepted,unique=len(seen),duplicates=accepted-len(seen),media=mediacount(seen.values()),range=window(seen.values()),future_or_missing_id=rejected,out_of_order_pages=badorder,serial_steps=same_timestamp_pages,reached_end=complete,noon_covered=len(noon_ids & set(seen)),seconds=round(time.monotonic()-started,2)))
-          crawl('day2020',datetime(2020,12,31,23,59,59),datetime(2020,12,31),16)
-          crawl('busy_interval',datetime(2026,12,30,12,3,0),datetime(2026,12,30,11,55,0),18)
-          emit('DONE',dict(queries=requests_done,duration_s=round(time.monotonic()-start_timer,1)))
+                      cancel='invalid_cursor';break
+                  if time.monotonic()-start_time>335:
+                      cancel='time_budget'; break
+              seconds=round(time.monotonic()-start_time,1)
+              by_sec=collections.Counter(r[0] for r in seen.values())
+              times=list(by_sec)
+              assert valid-duplicates==len(seen)
+              ids={r[1] for r in seen.values() if r[0].time()==datetime.strptime('120000','%H%M%S').time()}
+              emit('DAILY',dict(day=target.isoformat(),pages=page,elapsed=seconds,valid=valid,duplicates=duplicates,unique=len(seen),mixed_order=mixed_order,ignored_later=later,missing_or_invalid=missing,conflicting_ids=repeated,stop=cancel or 'page_budget',earliest=min(times).isoformat() if times else None,latest=max(times).isoformat() if times else None,noon=len(ids),serial_steps=ties,provider_counts=dict(count_by_source),multi40=sum(v>=40 for v in by_sec.values()),peak_second=max(by_sec.values(),default=0)))
+              return seen
+          for at in [datetime(2025,12,19,23,59,59),datetime(2025,12,20,0,0,1),datetime(2025,12,20,0,0,1),datetime(2025,12,20,0,1,0),datetime(2025,12,20,0,4,28)]:
+              hist,meta=get_page('inspect_midnight',at,padded=requests_done==2)
+              press=[r for r in hist if r[2] in set('2456789ABCDOUVSXZd')]
+              emit('MIDNIGHT',dict(asked=at.isoformat(),padded=meta['padded'],time_window=[min((r[0].isoformat() for r in press),default=None),max((r[0].isoformat() for r in press),default=None)],at_midnight=dict(collections.Counter(r[2] for r in press if r[0]==datetime(2025,12,20))),unclassified=dict(collections.Counter(r[2] for r in hist if r[2] not in set('2456789ABCDOUVSXZdFGHIN')))))
+          for provider_code in ['Y','f','a','L','J']:
+              get_page('inspect_extra_source',datetime(2025,12,19,23,59,59),prov=provider_code,allow_error=True)
+          for provider_code in sorted(set('2456789ABCDOUVSXZd')):
+              get_page('check_preselected_end',datetime(2024,11,24,23,59,59),prov=provider_code,allow_error=True)
+          full=sweep(date(2026,12,30))
+          tie=datetime(2026,12,30,12)
+          ids={r[1] for r in full.values() if r[0]==tie}
+          first,_=get_page('inspect_first',tie)
+          second,_=get_page('inspect_with_serial',tie,srno=first[-1][1])
+          ref={r[1] for r in first+second if r[0]==tie}
+          emit('VERIFY_DAILY',dict(noon_full=len(ids),noon_target=len(ref),in_target_only=len(ref-ids),in_full_only=len(ids-ref)))
           PY
