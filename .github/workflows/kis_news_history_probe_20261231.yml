@@ -1,0 +1,114 @@
+name: KIS news-history read-only one-time probe
+on:
+  push:
+    branches: ['test/kis-news-history-20261231-once']
+    paths: ['.github/workflows/kis_news_history_probe_20261231.yml']
+permissions:
+  contents: read
+concurrency:
+  group: kis-auth-single-writer
+  queue: max
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: main
+          path: private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /collectors/price/kis_client.py
+            /data/adjusted_kis/auth/token.enc.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing KIS transport dependencies
+        run: python -m pip install -q requests cryptography
+      - name: Report only news response counts and timestamps (no stored article data)
+        working-directory: private
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: |
+          python - <<'PY'
+          import json,re,time,sys
+          from datetime import datetime,timezone,timedelta
+          import requests
+          from collectors.price.kis_client import BASE,CACHE,require,_fernet,_read_cache
+          try:
+              key,secret=require('KIS_APP_KEY'),require('KIS_APP_SECRET')
+              token=_read_cache(CACHE,_fernet(key,secret),datetime.now(timezone.utc))
+          except Exception as e:
+              print('NEWS_PROBE_AUTH_CACHE_ERROR='+type(e).__name__,flush=True)
+              sys.exit(1)
+          if not token:
+              print('NEWS_PROBE_SKIPPED_NO_VALID_EXISTING_TOKEN=true',flush=True)
+              sys.exit(1)
+          print('NEWS_PROBE_AUTH=reused_existing_token_no_issuance',flush=True)
+          session=requests.Session()
+          headers={'authorization':'Bearer '+token,'appkey':key,'appsecret':secret,'tr_id':'FHKST01011800','custtype':'P','content-type':'application/json','tr_cont':''}
+          today=datetime.now(timezone(timedelta(hours=9))).date()
+          def safe_code(s):
+              s=str(s or '')[:32]
+              return s if re.fullmatch(r'[A-Za-z0-9_-]*',s) else 'non_code'
+          def norm_date(s):
+              s=str(s or '').strip()
+              if not re.fullmatch(r'(?:00)?\d{8}',s): return None
+              s=s[-8:]
+              try: datetime.strptime(s,'%Y%m%d')
+              except ValueError: return None
+              return s
+          n=0
+          def probe(code,day='',padded=False):
+              global n
+              if n: time.sleep(1)
+              n+=1
+              hour='235959' if day else ''
+              params={'FID_NEWS_OFER_ENTP_CODE':'','FID_COND_MRKT_CLS_CODE':'','FID_INPUT_ISCD':code,'FID_TITL_CNTT':'','FID_INPUT_DATE_1':('00'+day if padded and day else day),'FID_INPUT_HOUR_1':('0000'+hour if padded and hour else hour),'FID_RANK_SORT_CLS_CODE':'','FID_INPUT_SRNO':''}
+              result={'symbol':code or 'ALL','requested':day or 'CURRENT','format':'padded' if padded else 'standard'}
+              try:
+                  response=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=15)
+                  result['http']=response.status_code
+                  try: payload=response.json()
+                  except ValueError: payload={}
+                  if not isinstance(payload,dict): payload={}
+                  result.update(rt_cd=safe_code(payload.get('rt_cd')),msg_cd=safe_code(payload.get('msg_cd')),tr_cont=safe_code(response.headers.get('tr_cont')))
+                  output=payload.get('output',[])
+                  if isinstance(output,dict): output=[output]
+                  rows=[r for r in output if isinstance(r,dict)] if isinstance(output,list) else []
+                  titles=[r for r in rows if str(r.get('hts_pbnt_titl_cntt') or '').strip()]
+                  dated=[(norm_date(r.get('data_dt')),r) for r in titles]
+                  dated=[(d,r) for d,r in dated if d]
+                  dates=[d for d,r in dated]
+                  target=day or today.strftime('%Y%m%d')
+                  low=(datetime.strptime(target,'%Y%m%d')-timedelta(days=90)).strftime('%Y%m%d')
+                  result.update(raw_rows=len(rows),headline_rows=len(titles),dated_rows=len(dates),min_date=min(dates,default=None),max_date=max(dates,default=None),on_date=sum(d==target for d in dates),within_prior_90d=sum(low<=d<=target for d in dates),after_request=sum(d>target for d in dates),symbol_matches=sum(any(str(r.get('iscd'+str(i),'')).strip()==code for i in range(1,6)) for r in titles) if code else None,source_present=sum(bool(str(r.get('dorg') or '').strip()) for r in titles),serial_present=sum(bool(str(r.get('cntt_usiq_srno') or '').strip()) for r in titles))
+              except requests.RequestException as e:
+                  result['transport']=type(e).__name__
+              print('NEWS_PROBE='+json.dumps(result,sort_keys=True,separators=(',',':')),flush=True)
+              if result.get('http') in (401,403,429):
+                  print('NEWS_PROBE_STOP=auth_or_rate_limit',flush=True)
+                  sys.exit(1)
+              return result
+          def date_probe(code,day):
+              r=probe(code,day)
+              if r.get('within_prior_90d',0)==0 or r.get('after_request',0)>0:
+                  probe(code,day,True)
+          # Current positive controls + two well-covered liquid stocks; progressively older dates.
+          probe('')
+          probe('005930')
+          probe('000660')
+          for d in ['20261230','20261201','20260930','20251230','20240628','20190628','20160630']:
+              date_probe('005930',d)
+          for d in ['20240628','20190628','20160630']:
+              date_probe('000660',d)
+          print('NEWS_PROBE_TOTAL_REQUESTS='+str(n),flush=True)
+          print('NEWS_PROBE_FINISHED_NO_WRITES=true',flush=True)
+          PY
