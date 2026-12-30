@@ -1,0 +1,186 @@
+name: KIS historical news boundary and pagination probe
+on:
+  push:
+    branches: ['test/kis-news-history-20261231-once']
+    paths: ['.github/workflows/kis_news_boundary_pagination_20261231.yml']
+permissions:
+  contents: read
+concurrency:
+  group: kis-auth-single-writer
+  queue: max
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: main
+          path: private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /collectors/price/kis_client.py
+            /data/adjusted_kis/auth/token.enc.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing KIS transport dependencies
+        run: python -m pip install -q requests cryptography
+      - name: Read only news metadata and report aggregates
+        working-directory: private
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+        run: |
+          python - <<'PY'
+          import json, re, sys, time, collections
+          from datetime import datetime, date, timezone, timedelta
+          import requests
+          from collectors.price.kis_client import BASE,CACHE,require,_fernet,_read_cache
+          def emit(tag, val):
+              print('KIS_NEWS_'+tag+'='+json.dumps(val,sort_keys=True,separators=(',',':')),flush=True)
+          try:
+              key, secret=require('KIS_APP_KEY'),require('KIS_APP_SECRET')
+              token=_read_cache(CACHE,_fernet(key,secret),datetime.now(timezone.utc))
+          except Exception as exc:
+              emit('AUTH_ERROR',type(exc).__name__); sys.exit(1)
+          if not token:
+              emit('AUTH_ERROR','existing_cache_not_valid_no_new_issuance'); sys.exit(1)
+          emit('AUTH','encrypted_cache_reused')
+          session=requests.Session()
+          base_headers={'authorization':'Bearer '+token,'appkey':key,'appsecret':secret,'tr_id':'FHKST01011800','custtype':'P','content-type':'application/json'}
+          requests_done=0
+          MAX_REQUESTS=85
+          def safe_code(x):
+              x=str(x or '').strip()[:32]
+              return x if re.fullmatch(r'[A-Za-z0-9_-]*',x) else 'non_code'
+          def stamp(r):
+              a,b=str(r.get('data_dt') or '').strip(),str(r.get('data_tm') or '').strip()
+              if not re.fullmatch(r'(?:00)?\d{8}',a) or not re.fullmatch(r'(?:0000)?\d{6}',b): return None
+              try: t=datetime.strptime(a[-8:]+b[-6:],'%Y%m%d%H%M%S')
+              except ValueError: return None
+              return t if t.year>=2000 else None
+          def serial(r): return str(r.get('cntt_usiq_srno') or '').strip()
+          def provider(r): return safe_code(r.get('news_ofer_entp_code'))
+          def get_page(label,anchor,*,cont='',srno='',rank='',prov='',code='',padded=False,against=None,allow_error=False):
+              global requests_done
+              if requests_done>=MAX_REQUESTS: raise RuntimeError('request_budget')
+              if requests_done: time.sleep(.8)
+              requests_done+=1
+              d,h=anchor.strftime('%Y%m%d'),anchor.strftime('%H%M%S')
+              params={'FID_NEWS_OFER_ENTP_CODE':prov,'FID_COND_MRKT_CLS_CODE':'','FID_INPUT_ISCD':code,'FID_TITL_CNTT':'','FID_INPUT_DATE_1':('00'+d if padded else d),'FID_INPUT_HOUR_1':('0000'+h if padded else h),'FID_RANK_SORT_CLS_CODE':rank,'FID_INPUT_SRNO':srno}
+              headers={**base_headers,'tr_cont':cont}
+              try:
+                  resp=session.get(BASE+'/uapi/domestic-stock/v1/quotations/news-title',headers=headers,params=params,timeout=15)
+              except requests.RequestException as exc:
+                  emit('ERROR',{'label':label,'transport':type(exc).__name__}); raise SystemExit(2)
+              try: p=resp.json()
+              except ValueError: p={}
+              if not isinstance(p,dict): p={}
+              status={'label':label,'anchor':d+h,'http':resp.status_code,'rt_cd':safe_code(p.get('rt_cd')),'msg_cd':safe_code(p.get('msg_cd')),'tr_cont':safe_code(resp.headers.get('tr_cont')),'padded':padded,'serial_param':bool(srno),'rank':rank,'provider_param':prov,'symbol':code or 'ALL'}
+              if resp.status_code!=200 or str(p.get('rt_cd'))!='0':
+                  emit('ERROR',status)
+                  if allow_error and resp.status_code not in (401,403,429): return [], {**status,'valid':0,'provider_matches':0,'same_ids':False,'code_matches':0}
+                  raise SystemExit(2)
+              output=p.get('output',[])
+              if isinstance(output,dict): output=[output]
+              raw=[r for r in output if isinstance(r,dict)] if isinstance(output,list) else []
+              rows=[]; invalid=0; future=0; missing_id=0
+              for r in raw:
+                  t=stamp(r)
+                  if t is None or not str(r.get('hts_pbnt_titl_cntt') or '').strip(): invalid+=1; continue
+                  if t>anchor: future+=1; continue
+                  ident=serial(r)
+                  if not ident: missing_id+=1; continue
+                  rows.append((t,ident,provider(r),tuple(str(r.get('iscd'+str(i)) or '').strip() for i in range(1,6))))
+              ids={r[1] for r in rows}; times=[r[0] for r in rows]; oldest=min(times,default=None); newest=max(times,default=None)
+              at_anchor=sum(t==anchor for t in times); counts=collections.Counter(r[2] for r in rows)
+              desc=all(a>=b for a,b in zip(times,times[1:])); collisions=len(rows)-len(ids)
+              status.update(raw=len(raw),valid=len(rows),invalid=invalid,future=future,missing_id=missing_id,unique=len(ids),id_duplicates=collisions,oldest=oldest.isoformat() if oldest else None,newest=newest.isoformat() if newest else None,at_anchor=at_anchor,at_oldest=sum(t==oldest for t in times),desc_time=desc,providers=dict(counts),provider_matches=counts.get(prov,0) if prov else None,code_matches=sum(code in r[3] for r in rows) if code else None)
+              if against is not None:
+                  prior_ids={r[1] for r in against}; status.update(overlap=len(ids & prior_ids),new_ids=len(ids-prior_ids),same_ids=ids==prior_ids,same_second_new=sum(r[0]==anchor and r[1] not in prior_ids for r in rows))
+              emit('PAGE',status)
+              return rows,status
+          def eod(d): return datetime.combine(d,datetime.max.time()).replace(microsecond=0)
+          def day(text): return date.fromisoformat(text)
+          cached={}
+          def date_test(d,label='boundary'):
+              if d not in cached:
+                  rows,info=get_page(label+':'+d.isoformat(),eod(d)); cached[d]=(rows,info)
+              return bool(cached[d][0])
+          # Controls show whether the cursor can cross midnight/date boundaries.
+          for d in map(day,['2016-06-30','2017-06-30','2018-06-29','2019-01-02','2019-06-28','2019-12-31','2020-01-01','2020-06-30','2020-12-27','2020-12-31']): date_test(d,'initial')
+          get_page('date_time_control_early',datetime(2020,12,31,0,0,1))
+          get_page('date_time_control_morning',datetime(2020,12,31,8,0,1))
+          positives=sorted(d for d,(r,_) in cached.items() if r)
+          negatives=sorted(d for d,(r,_) in cached.items() if not r)
+          first_estimate=None; bracket_ok=False
+          if positives:
+              hi=positives[0]; lower=[d for d in negatives if d<hi]
+              if lower:
+                  lo=max(lower)
+                  while (hi-lo).days>1:
+                      mid=lo+timedelta(days=(hi-lo).days//2)
+                      if date_test(mid): hi=mid
+                      else: lo=mid
+                  first_estimate=hi
+                  for delta in range(-5,6): date_test(hi+timedelta(days=delta),'adjacent')
+                  for delta in [14,30,60,90]: date_test(hi-timedelta(days=delta),'earlier_control')
+                  # Verify padded parameter variants at the boundary and predecessor, not only one representation.
+                  get_page('boundary_padded:first',eod(hi),padded=True)
+                  get_page('boundary_padded:prior',eod(hi-timedelta(days=1)),padded=True)
+                  bracket_ok=not any(not cached[d][0] for d in cached if d>hi) and not any(cached[d][0] for d in cached if d<hi)
+          earliest=min((r[0] for rows,_ in cached.values() for r in rows),default=None)
+          emit('BOUNDARY',{'first_positive_anchor':first_estimate.isoformat() if first_estimate else None,'previous_day_no_valid':bool(first_estimate and not date_test(first_estimate-timedelta(days=1))),'earliest_returned':earliest.isoformat() if earliest else None,'monotone_sample_results':bracket_ok,'tested_dates':len(cached),'valid_dates':sum(bool(r) for r,_ in cached.values()),'no_valid_dates':sum(not r for r,_ in cached.values())})
+          # Normal market-wide backward traversal using inclusive datetime cursor; no skipped seconds.
+          def chain(label,anchor,cap):
+              seen={}; prev=[]; pages=0; stalled=False
+              for i in range(cap):
+                  rows,info=get_page(label+':'+str(i+1),anchor,against=prev if prev else None)
+                  if not rows: break
+                  pages+=1; before=len(seen)
+                  for r in rows: seen[r[1]]=r
+                  oldest=min(r[0] for r in rows)
+                  if len(seen)==before or (oldest==anchor and len(rows)>=40 and all(r[0]==anchor for r in rows)):
+                      stalled=True; break
+                  if oldest>anchor: raise RuntimeError('cursor moved forward')
+                  anchor=oldest; prev=rows
+              emit('CHAIN',{'label':label,'pages':pages,'unique':len(seen),'oldest':min((r[0] for r in seen.values()),default=anchor).isoformat(),'newest':max((r[0] for r in seen.values()),default=anchor).isoformat(),'stalled_or_saturated_tie':stalled})
+          chain('recent_market',datetime(2026,12,30,23,59,59),6)
+          chain('2020_market',datetime(2020,12,31,23,59,59),5)
+          # Saturated same-second test; serial and provider filters are empirical, not documented guarantees.
+          tie=datetime(2026,12,30,12,0,0)
+          first,info=get_page('tie_first',tie)
+          again,_=get_page('tie_repeat',tie,against=first)
+          if first:
+              last=first[-1][1]; top=first[0][1]
+              get_page('tie_tr_cont_N',tie,cont='N',against=first,allow_error=True)
+              get_page('tie_last_serial',tie,srno=last,against=first,allow_error=True)
+              get_page('tie_first_serial',tie,srno=top,against=first,allow_error=True)
+              get_page('tie_last_serial_rank01',tie,srno=last,rank='01',against=first,allow_error=True)
+              get_page('tie_last_serial_rank02',tie,srno=last,rank='02',against=first,allow_error=True)
+              get_page('tie_rank01',tie,rank='01',against=first,allow_error=True)
+              get_page('tie_prev_second',tie-timedelta(seconds=1),against=first)
+              providers=list(dict.fromkeys([r[2] for r in first if r[2] and r[2]!='non_code']+['2','4']))[:5]
+              provider_new=set(); original={r[1] for r in first}; prov_detail=[]
+              for p in providers:
+                  rows,st=get_page('tie_provider_'+p,tie,prov=p,against=first,allow_error=True)
+                  same={r[1] for r in rows if r[0]==tie and r[1] not in original}; provider_new.update(same)
+                  prov_detail.append({'provider':p,'valid':st['valid'],'matches':st['provider_matches'],'same_second_new':len(same),'same_ids':st['same_ids']})
+              emit('TIE_PROVIDER',{'new_same_second_unique_union':len(provider_new),'results':prov_detail})
+              # Test official ticker filter as alternative. Distinct IDs reveal same-second omissions in a 40-row cap.
+              codes=list(dict.fromkeys(c for r in first for c in r[3] if re.fullmatch(r'\d{6}',c) and c not in ['000000']))[:3]
+              codes=list(dict.fromkeys(codes+['005930','000660']))[:5]
+              tagged_new=set(); details=[]
+              for c in codes:
+                  rows,st=get_page('tie_symbol_'+c,tie,code=c,against=first,allow_error=True)
+                  new={r[1] for r in rows if r[0]==tie and r[1] not in original}; tagged_new.update(new)
+                  details.append({'symbol':c,'same_second_new':len(new),'valid':st['valid'],'matches':st['code_matches']})
+              emit('TIE_SYMBOL',{'new_same_second_unique_union':len(tagged_new),'results':details})
+          emit('FINISHED',{'requests':requests_done,'production_writes':0,'raw_news_stored':False})
+          PY
