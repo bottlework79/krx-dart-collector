@@ -1,0 +1,46 @@
+name: KIS GPT 분석용 파일 전달
+run-name: KIS GPT 비공개 전달 확인
+on:
+  schedule:
+    # 00 UTC (09 KST) refreshes the daily snapshot. Other hours check changes.
+    - cron: '0 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/kis_gpt_handoff.yml']
+
+permissions: {}
+concurrency:
+  group: kis-gpt-handoff
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    if: github.repository == 'bottlework79/krx-dart-collector' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify inputs and deliver to the private repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          HELPER_BLOB: '8258e15cbbaaa96e97f8f12dba48e19cb6e87fbc'
+          HELPER_SHA256: '099bafdede1802000331b8881c726f1cf788670c76f4935c9bacbe954e0fb59f'
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/handoff.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          export TMPDIR="$work" GH_PROMPT_DISABLED=1 GH_DEBUG=
+          unset GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_PATH GITHUB_ENV
+          if ! (
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/bottlework79/krx-stock-data/git/blobs/$HELPER_BLOB" > deliver.py &&
+            echo "$HELPER_SHA256  deliver.py" | sha256sum --check --status &&
+            python3 -I deliver.py
+          ) > private.log 2>&1; then
+            echo "::error::Private delivery failed. Check the private inputs and access."
+            exit 1
+          fi
+          echo "Private delivery check passed."
