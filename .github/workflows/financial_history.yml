@@ -29,6 +29,21 @@ jobs:
           repository: bottlework79/krx-stock-data
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore statements inputs indicators >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Query stored stage coverage
         working-directory: private
         env:

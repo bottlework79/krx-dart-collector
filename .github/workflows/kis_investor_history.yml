@@ -58,6 +58,9 @@ jobs:
           persist-credentials: true
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitignore
+            /release_db.py
+            /.release-db/
             /collectors/price/kis_client.py
             /collectors/price/kis_adjusted_history.py
             /collectors/price/kis_investor_history*.py
@@ -84,6 +87,44 @@ jobs:
               exit 1
             }
           grep -E '^Ran [0-9]+ tests' "$RUNNER_TEMP/kis_checks.log"
+      - name: Restore verified private database files
+        id: db_restore
+        if: github.event.head_commit.message != 'RUN_KIS_INVESTOR_REGRESSION'
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          YEAR: ${{ inputs.year }}
+        run: |
+          set -euo pipefail
+          mode="$MODE"
+          if [ -z "$mode" ]; then mode=auto; fi
+          year="$YEAR"
+          if [ "$mode" = pilot ]; then mode=batch; year=2010; fi
+          case "$mode" in
+            batch|quality) [[ "$year" =~ ^20[0-9]{2}$ ]] || exit 1 ;;
+          esac
+          flags=()
+          case "$mode" in
+            auto|plan) match='*' ;;
+            batch|quality) match="$year"; flags=(--year "$year") ;;
+            *) exit 1 ;;
+          esac
+          # One-year batch jobs do not check out the rest of the database.
+          printf '%s\n' \
+            "/data/adjusted_kis/shards/market_$match.pkl.gz" \
+            "/data/kis_investor_history/shards/market_$match.pkl.gz" \
+            "/data/kis_investor_history/detail_v1/pilot/shards/market_$match.pkl.gz" \
+            "/data/kis_investor_history/manifests/market_$match.json" \
+            "/data/kis_investor_history/reports/quality_$match.json" \
+            '/data/kis_investor_history/reports/last_auto_batch.json' |
+              git sparse-checkout add --stdin >/dev/null 2>&1
+          if [ "$match" != '*' ]; then echo "year=$year" >> "$GITHUB_OUTPUT"; fi
+          python release_db.py restore adjusted flows "${flags[@]}" >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: KIS수급 데이터 수집 및 품질 검사
         id: collect
         if: github.event.head_commit.message != 'RUN_KIS_INVESTOR_REGRESSION'
@@ -133,19 +174,6 @@ jobs:
             exit 1
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          case "$mode" in
-            auto|plan) match='*' ;;
-            batch|quality) match="$year" ;;
-            *) exit 1 ;;
-          esac
-          # One-year batch jobs do not check out the rest of the database.
-          printf '%s\n' \
-            "/data/adjusted_kis/shards/market_$match.pkl.gz" \
-            "/data/kis_investor_history/shards/market_$match.pkl.gz" \
-            "/data/kis_investor_history/manifests/market_$match.json" \
-            "/data/kis_investor_history/reports/quality_$match.json" \
-            '/data/kis_investor_history/reports/last_auto_batch.json' |
-              git sparse-checkout add --stdin >/dev/null 2>&1
           if [ -n "$codes" ]; then extra+=(--codes "$codes"); fi
           # The private collector retries interrupted symbols serially before
           # returning to five workers. All attempts share one request budget.
@@ -155,16 +183,32 @@ jobs:
               grep -Eo '^(BatchTimeout|ProviderFailure|TimeoutError|FileNotFoundError|ImportError|MemoryError|ValueError|TypeError|RuntimeError|KeyError|OverflowError|AttributeError|AssertionError):' "$RUNNER_TEMP/kis_collect.log" || true
               exit 1
             }
+      - name: Verify release uploads and stage the private database index
+        id: db_publish
+        if: always() && steps.db_restore.outcome == 'success' && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure')
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          YEAR: ${{ steps.db_restore.outputs.year }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ -n "$YEAR" ]; then flags=(--year "$YEAR"); fi
+          python release_db.py publish flows "${flags[@]}" >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+            echo "::error::Private database publish failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Save the verified annual batch and private checkpoint
         id: persist
-        if: always() && steps.checkout.outcome == 'success' && github.event.head_commit.message != 'RUN_KIS_INVESTOR_REGRESSION'
+        if: always() && steps.db_publish.outcome == 'success'
         working-directory: private
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           root=data/kis_investor_history
-          for f in "$root"/shards/market_*.pkl.gz "$root"/manifests/market_*.json \
+          for f in "$root"/manifests/market_*.json \
             "$root"/reports/quality_*.json "$root"/reports/last_auto_batch.json \
             data/adjusted_kis/auth/token.enc.json; do
             if test -f "$f"; then git add --sparse -- "$f" >/dev/null 2>&1; fi

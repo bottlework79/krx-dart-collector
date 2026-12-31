@@ -31,6 +31,18 @@ jobs:
       - name: Run offline smoke tests
         working-directory: private
         run: python -m unittest discover -s validation/financials -p "test_*.py" -v
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore krx statements >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Inspect original DART filing candidates
         working-directory: private
         env:

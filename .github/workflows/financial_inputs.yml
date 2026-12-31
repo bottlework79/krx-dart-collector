@@ -73,10 +73,23 @@ jobs:
       - name: Offline Stage 2 batch and resume regression tests
         working-directory: private
         run: python -m unittest validation.financials.test_smoke.StageTwoBatchRegressionTests
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore statements inputs indicators >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Process and checkpoint Stage 2 inputs by year
         id: stage2
         working-directory: private
         env:
+          DB_PUBLISH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           STOCK_CODE: ${{ inputs.stock_code }}
           BATCH_INDEX: ${{ inputs.batch_index }}
@@ -89,6 +102,9 @@ jobs:
           END_YEAR: ${{ inputs.end_year }}
         run: |
           set -uo pipefail
+          # Pass the private release credential only to the uploader in the batch loop.
+          db_token="$DB_PUBLISH_TOKEN"
+          unset DB_PUBLISH_TOKEN
           if [[ ! "$START_YEAR" =~ ^[0-9]{4}$ || ! "$END_YEAR" =~ ^[0-9]{4}$ ]]; then
             echo "Start and end years must be four digits" >&2
             exit 1
@@ -173,7 +189,10 @@ jobs:
                 year_failed=1
               fi
               # Checkpoint each batch, even if another period failed.
-              git add -- data/financial_inputs/ || exit 1
+              GH_TOKEN="$db_token" python release_db.py publish inputs >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+                echo "::error::Stage 2 release verification failed. Checkpoint was not advanced."
+                exit 1
+              }
               if ! git diff --cached --quiet; then
                 git commit -m "Update Stage 2 financial inputs ($y, batch $batch)" || exit 1
                 git fetch origin main || exit 1

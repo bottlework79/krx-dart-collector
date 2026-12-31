@@ -46,6 +46,18 @@ jobs:
         working-directory: private
         run: |
           python -m unittest validation.prices.test_krx_historical_prices -v
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore old >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Migrate first 2010 historic shard out of live price partition glob
         working-directory: private
         run: |
@@ -72,6 +84,19 @@ jobs:
           fi
           python -m collectors.price.krx_historical_prices \
             --mode restore --max-days "$days"
+      - name: Verify release uploads and stage the private database index
+        id: db_publish
+        if: success() && inputs.probe_only != true
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py publish old >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+            echo "::error::Private database publish failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Commit only 2010-2014 historical KRX annual shards & manifest privately
         if: ${{ success() && inputs.probe_only != true }}
         working-directory: private
@@ -80,20 +105,13 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A -- data/historical_krx_2010_2014/
+          git add -- data/historical_krx_2010_2014/manifest.json
           # Stage deletions of first experimental legacy checkpoint, if any.
           for legacy in data/market_2010.pkl.gz data/krx_history_2010_2014.json; do
             if git ls-files --error-unmatch "$legacy" >/dev/null 2>&1; then
               git add -u -- "$legacy"
             fi
           done
-          python - <<'PY'
-          from pathlib import Path
-          for path in Path("data/historical_krx_2010_2014").glob("market_*.pkl.gz"):
-              if path.stat().st_size > 100*1024*1024:
-                  raise SystemExit(f"historical shard exceeds GitHub 100 MiB: {path.name}")
-              print(f"HISTORIC_PRIVATE_ARCHIVE={path.name} bytes={path.stat().st_size}")
-          PY
           if git diff --cached --quiet; then
             echo 'KRX_HISTORIC_NO_NEW_CHECKPOINT=true'
           else

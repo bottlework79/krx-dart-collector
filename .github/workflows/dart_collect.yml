@@ -82,6 +82,18 @@ jobs:
             validation.financials.test_smoke.StageOneCorpCodeCacheTests \
             validation.financials.test_smoke.StageOneHundredStockBatchTests \
             validation.financials.test_stage1_period_sequence
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore krx statements >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Choose next stocks using saved per-period history
         id: plan
         working-directory: private
@@ -132,8 +144,21 @@ jobs:
             --start-year "$YEAR" --end-year "$YEAR" \
             --end-report "$REPORT" --only-report "$REPORT" \
             --result-file "$RUNNER_TEMP/stage1_period_results.json"
+      - name: Verify release uploads and stage the private database index
+        id: db_publish
+        if: always() && steps.db_restore.outcome == 'success' && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure')
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py publish statements >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+            echo "::error::Private database publish failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Commit DB and append stock-level collection history
-        if: ${{ always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') }}
+        if: always() && steps.db_publish.outcome == 'success'
         working-directory: private
         env:
           YEAR: ${{ inputs.year }}
@@ -163,7 +188,7 @@ jobs:
             echo "::error::DART push exhausted safe retries"
             return 1
           }
-          git add -- data/financial_statements/ data/unavailable_periods.json
+          git add -- data/unavailable_periods.json
           if [[ -f data/dart_corp_codes.json.gz ]]; then
             git add -- data/dart_corp_codes.json.gz
           fi

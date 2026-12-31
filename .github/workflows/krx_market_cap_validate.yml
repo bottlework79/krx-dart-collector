@@ -33,6 +33,18 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: python -m pip install pandas pykrx
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore krx statements >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Offline market cap tests
         working-directory: private
         run: python -m unittest validation.prices.test_krx_market_cap validation.financials.test_smoke -v

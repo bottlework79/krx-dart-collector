@@ -28,6 +28,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore naver >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Collect WiseReport data
         working-directory: private
         env:
@@ -35,13 +47,24 @@ jobs:
         run: |
           set -euo pipefail
           python -m collectors.naver.collect_naver --code "$STOCK_CODE"
+      - name: Verify release uploads and stage the private database index
+        id: db_publish
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py publish naver >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+            echo "::error::Private database publish failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Commit private WiseReport DB
         working-directory: private
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- data/naver_financials/
           if git diff --cached --quiet; then
             echo "네이버 DB 변경 없음"
           else

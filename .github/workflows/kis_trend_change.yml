@@ -34,6 +34,9 @@ jobs:
           persist-credentials: true
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitignore
+            /release_db.py
+            /.release-db/
             /research/trend_change/
             /analysis/ml/kis_input_readiness.py
             /analysis/ml/kis_listing_history.py
@@ -59,6 +62,18 @@ jobs:
         run: |
           python -m pip install -q pandas==3.1.2 numpy==2.4.6 requests cryptography
           python -m pip install -q torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore trend >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Verify time boundaries and run regression tests
         working-directory: private
         run: |
@@ -84,6 +99,12 @@ jobs:
           }
           grep -Ex 'STAGE1_(ALREADY_SAVED|SAVED)' "$RUNNER_TEMP/stage1.log"
           git diff --quiet -- data
+          if [[ -f .release-db/mode.json ]]; then
+            python release_db.py verify trend >"$RUNNER_TEMP/db_verify.log" 2>&1 || {
+              echo "::error::Research inputs failed verification after the run."
+              exit 1
+            }
+          fi
       - name: Save only the verified private research checkpoint
         working-directory: private
         run: |

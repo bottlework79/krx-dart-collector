@@ -85,6 +85,18 @@ jobs:
             validation.prices.test_kis_adjusted_sync \
             validation.prices.test_kis_investor_flow \
             validation.prices.test_kis_quality_scheduler -v
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore krx old adjusted recent >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: KIS independent collection smoke (no production price writes)
         id: smoke
         if: github.event_name == 'push' && !contains(github.event.head_commit.message, 'RUN_KIS_HISTORY_NOW_20261117')
@@ -234,8 +246,21 @@ jobs:
             echo "::error::Unknown collection mode"
             exit 1
           fi
+      - name: Verify release uploads and stage the private database index
+        id: db_publish
+        if: always() && steps.db_restore.outcome == 'success' && ((steps.collect.outcome == 'success' || steps.collect.outcome == 'failure' || steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure'))
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py publish adjusted recent >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+            echo "::error::Private database publish failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Persist encrypted token and adjusted staging to PRIVATE repository
-        if: always() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure' || steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure')
+        if: always() && steps.db_publish.outcome == 'success'
         working-directory: private
         run: |
           set -euo pipefail
@@ -243,11 +268,9 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for item in \
             data/adjusted_kis/auth/token.enc.json \
-            data/adjusted_kis/shards \
             data/adjusted_kis/manifests \
             data/adjusted_kis/reports \
             data/adjusted_kis/corporate_action_refresh_queue.json \
-            data/kis_investor_flow/shards \
             data/kis_investor_flow/manifests; do
             if [ -e "$item" ]; then git add -f -- "$item"; fi
           done
@@ -258,12 +281,6 @@ jobs:
             echo KIS_NO_PRIVATE_CHECKPOINT_CHANGES=true
             exit 0
           fi
-          python - <<'PY'
-          from pathlib import Path
-          for path in Path('data/adjusted_kis/shards').glob('*.pkl.gz'):
-              if path.stat().st_size > 95 * 1024 * 1024:
-                  raise SystemExit('KIS yearly shard exceeds 95MiB: '+path.name)
-          PY
           git commit -m 'Checkpoint KIS adjusted prices, monitor and encrypted token'
           for attempt in 1 2 3 4 5 6 7 8; do
             git fetch origin main

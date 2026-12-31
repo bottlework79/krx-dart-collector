@@ -43,6 +43,18 @@ jobs:
       - name: Offline regression for signed multiples and null reasons
         working-directory: private
         run: python -m unittest validation.financials.test_signed_multiples
+      - name: Restore verified private database files
+        id: db_restore
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py restore krx statements inputs indicators naver >"$RUNNER_TEMP/db_restore.log" 2>&1 || {
+            echo "::error::Private database restore failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Calculate financial indicators from verified Stage 2 inputs
         working-directory: private
         env:
@@ -78,6 +90,18 @@ jobs:
         env:
           STOCK_CODE: ${{ inputs.stock_code }}
         run: python -m analysis.financials.evidence_diagnostics --code "$STOCK_CODE"
+      - name: Verify release uploads and stage the private database index
+        id: db_publish
+        working-directory: private
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          python release_db.py publish indicators >"$RUNNER_TEMP/db_publish.log" 2>&1 || {
+            echo "::error::Private database publish failed. No unverified checkpoint will be committed."
+            exit 1
+          }
       - name: Commit private calculation results
         working-directory: private
         run: |
@@ -88,7 +112,7 @@ jobs:
           if [[ -n "${{ inputs.stock_code }}" ]]; then args+=(--code "${{ inputs.stock_code }}"); fi
           if [[ -n "${{ inputs.year }}" ]]; then args+=(--year "${{ inputs.year }}"); fi
           python -m analysis.financials.processing_history "${args[@]}"
-          git add -- data/financial_indicators/ data/missing_financial_data.json data/processing_history/
+          git add -- data/missing_financial_data.json data/processing_history/
           if [[ -d data/original_evidence ]]; then git add -- data/original_evidence; fi
           if [[ -f data/financial_evidence_diagnostics.json ]]; then git add -- data/financial_evidence_diagnostics.json; fi
           if git diff --cached --quiet; then
