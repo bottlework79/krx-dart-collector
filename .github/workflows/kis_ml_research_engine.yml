@@ -1,16 +1,9 @@
 name: 통합 머신러닝 - 자율 학습 및 검증 엔진
+# Start one bounded research run manually. Keep pending work for the next manual run.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/kis_ml_research_engine.yml'
-      - 'automation/kis_ml_engine_heartbeat.json'
-  schedule:
-    - cron: '20,50 * * * *'
 permissions:
   contents: read
-  actions: write
 concurrency:
   group: kis-ml-research-engine-v1
   cancel-in-progress: false
@@ -203,7 +196,6 @@ jobs:
           grep -E '^(LEGACY_VERIFIED_AND_DURABLY_SAVED|LEGACY_BLOCKED_NEEDS_RESEARCH_FIX|LEGACY_RETRY_OR_BLOCKER_SAVED|RESEARCH_UNIT_SAVED status=(success|resource_blocked|failed_terminal|retry_pending)|RESEARCH_RUN_SAVED units=[0-9]+|NO_NEW_UNIT complete=(True|False))$' "$RUNNER_TEMP/research-engine.log" || true
           echo 'Research engine iteration finished; private state is source of truth.'
       - name: Confirm new durable private checkpoint and pending work
-        id: next
         working-directory: storage
         shell: bash
         run: |
@@ -222,24 +214,10 @@ jobs:
               if has_more:
                   head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
                   remote = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/"+os.environ["STATE_BRANCH"]], text=True).split()[0]
-                  assert head == remote, "Private checkpoint not on remote; refuse next dispatch"
+                  assert head == remote, "Private checkpoint not on remote"
                   assert not subprocess.check_output(["git", "status", "--porcelain", "--", "engine"], text=True).strip()
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write("has_more="+str(has_more).lower()+"\n")
           print("RESEARCH_MORE_WORK="+str(has_more).lower())
           PY
-      - name: Dispatch next research iteration immediately
-        if: success() && github.run_attempt == 1 && steps.next.outputs.has_more == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh workflow run kis_ml_research_engine.yml --repo "$GITHUB_REPOSITORY" --ref main
-          echo 'RESEARCH_NEXT_RUN_REQUESTED=true'
-# The cron is a recovery check, not the primary progression mechanism.
-# A successful fresh private checkpoint with remaining work chains immediately.
-# Complete plan, terminal legacy blocker, or infrastructure failure stops chaining.
 
 # 2026-11-28: verify retained engine after archiving obsolete independent ML workflows.
 
