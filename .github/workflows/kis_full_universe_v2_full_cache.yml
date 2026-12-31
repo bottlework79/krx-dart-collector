@@ -12,6 +12,9 @@ concurrency:
   cancel-in-progress: false
 env:
   PRIVATE_SOURCE_REF: '3b3967d12c00900780810beaaa7164b2079a0580'
+  # Preserve the original source_ref in experiment records.
+  PRIVATE_CHECKOUT_REF: '27e9d9fe802388023a279a4f30f01dfd4e773ad1'
+  PRIVATE_SOURCE_TREE: '4aa1dceaaff31d53df9ac74246e3a4fcc1889c9e'
   CHECKPOINT_BRANCH: kis-v2-cache-full-v1
 jobs:
   build:
@@ -22,16 +25,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: ${{ env.PRIVATE_SOURCE_REF }}
+          ref: ${{ env.PRIVATE_CHECKOUT_REF }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private
       - name: Checkout private storage transport
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: ${{ env.PRIVATE_SOURCE_REF }}
+          ref: ${{ env.PRIVATE_CHECKOUT_REF }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: storage
+      - name: Verify both checkouts against the pinned source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          for folder in private storage; do
+            test "$(git -C "$folder" rev-parse HEAD)" = "$PRIVATE_CHECKOUT_REF"
+            test "$(git -C "$folder" rev-parse 'HEAD^{tree}')" = "$PRIVATE_SOURCE_TREE"
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

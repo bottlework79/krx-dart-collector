@@ -44,7 +44,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: 36a1cd5c83b462ce4a0ab4b397282bb9c511f3eb
+          # Same tree as the original 36a1cd5c83b462ce4a0ab4b397282bb9c511f3eb retained in the private plan.
+          ref: 423e72bf9a00144156f857934fbca93c53f85236
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: legacy
@@ -138,14 +139,15 @@ jobs:
                   previous.get('sealed_2025_read') is False and
                   isinstance(previous.get('audit_complete'), bool))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write(f'needed={str(needed).lower()}\nref={ref}\n')
+              checkout_ref = {'79083dcfca6d9e981d3274b8e97998f09520431d': '1a513b8c9fb9ed1fa2485dd16e429fb6e198f080'}.get(ref, ref)
+              f.write(f'needed={str(needed).lower()}\nref={ref}\ncheckout_ref={checkout_ref}\n')
           PY
       - name: Checkout only pinned 2010-2024 private investor quantities
         if: steps.flow_audit.outputs.needed == 'true'
         uses: actions/checkout@v4
         with:
           repository: bottlework79/krx-stock-data
-          ref: ${{ steps.flow_audit.outputs.ref }}
+          ref: ${{ steps.flow_audit.outputs.checkout_ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: flow
