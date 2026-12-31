@@ -1,0 +1,155 @@
+name: KIS 시장 전체 뉴스
+run-name: ${{ github.event_name == 'schedule' && 'KIS 전일 뉴스 수집 및 누락 보완' || (github.event_name == 'push' && 'KIS 시장 뉴스 최초 수집' || 'KIS 시장 뉴스 수집 및 검증') }}
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/kis_market_news.yml'
+  schedule:
+    # Every calendar day at 02:17 KST, including weekends.
+    - cron: '17 17 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '과거 누락분 보완 / 초기 수집 / 전일 수집'
+        required: true
+        type: choice
+        options: [backfill, bootstrap, daily]
+        default: backfill
+      recovery:
+        description: '자동 복구 횟수 (수동 실행은 0)'
+        required: true
+        type: number
+        default: 0
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: kis-auth-single-writer
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.event.head_commit.message == 'Start KIS market news archive and daily collection')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 31
+    steps:
+      - name: Checkout only the private collector, tests and checkpoint metadata
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          repository: bottlework79/krx-stock-data
+          ref: main
+          path: private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: true
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /collectors/price/kis_client.py
+            /collectors/news/
+            /validation/news/
+            /data/adjusted_kis/auth/token.enc.json
+            /data/kis_news/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install transport dependencies
+        run: python -m pip install -q requests cryptography
+
+      - name: Validate the news collector offline
+        working-directory: private
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s validation/news >"$RUNNER_TEMP/news-tests.log" 2>&1 || {
+            echo "::error::KIS news offline tests failed"
+            exit 1
+          }
+          grep -E '^Ran [1-9][0-9]* tests? in ' "$RUNNER_TEMP/news-tests.log" || {
+            echo "::error::No KIS news tests were run"
+            exit 1
+          }
+
+      - name: Collect market-wide titles and verify private storage
+        id: news
+        timeout-minutes: 26
+        working-directory: private
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          NEWS_PRIVATE_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          MODE: ${{ github.event_name == 'push' && 'bootstrap' || (github.event_name == 'schedule' && 'daily' || inputs.mode) }}
+          RECOVERY: ${{ inputs.recovery || 0 }}
+        run: |
+          set -euo pipefail
+          [[ "$MODE" =~ ^(bootstrap|daily|backfill)$ && "$RECOVERY" =~ ^[012]$ ]] || exit 1
+          # The collector emits aggregate status only. Never log private exception text.
+          python -u -m collectors.news.run 2>"$RUNNER_TEMP/news-errors.log" || {
+            echo "::error::KIS news collector failed"
+            exit 1
+          }
+
+      - name: Persist only encrypted auth and verified news metadata
+        id: persist
+        if: always() && steps.checkout.outcome == 'success' && (steps.news.outcome == 'success' || steps.news.outcome == 'failure' || steps.news.outcome == 'cancelled')
+        working-directory: private
+        run: |
+          set -euo pipefail
+          checkpoint() {
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            paths=(data/adjusted_kis/auth/token.enc.json data/kis_news/manifest.json data/kis_news/status.json)
+            for item in "${paths[@]}"; do
+              if [[ -f "$item" && ! -L "$item" ]]; then
+                git add --sparse -f -- "$item"
+              fi
+            done
+            if git diff --cached --quiet; then
+              echo 'changed=false' >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            # Restrict the index even if a dependency staged additional files.
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                data/adjusted_kis/auth/token.enc.json|data/kis_news/manifest.json|data/kis_news/status.json) ;;
+                *) return 1 ;;
+              esac
+            done < <(git diff --cached --name-only -z)
+            git commit -m 'Checkpoint private KIS market news index and encrypted authentication'
+            for attempt in 1 2 3 4 5; do
+              if git fetch --no-tags --filter=blob:none origin main; then
+                if ! git rebase --onto FETCH_HEAD HEAD^; then
+                  git rebase --abort || true
+                  return 1
+                fi
+                if git push origin HEAD:main; then
+                  echo 'changed=true' >> "$GITHUB_OUTPUT"
+                  return 0
+                fi
+              fi
+              sleep "$((attempt * 3))"
+            done
+            return 1
+          }
+          trap 'echo "::error::KIS private news checkpoint failed" >&2' ERR
+          checkpoint >"$RUNNER_TEMP/news-checkpoint.log" 2>&1
+          echo 'KIS_NEWS_PRIVATE_CHECKPOINT_READY=true'
+
+      - name: Dispatch the next bounded batch after a verified checkpoint
+        if: success() && github.run_attempt == 1 && steps.persist.outcome == 'success' && steps.news.outputs.more == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_MODE: ${{ steps.news.outputs.next_mode }}
+          NEXT_RECOVERY: ${{ steps.news.outputs.recovery }}
+        run: |
+          set -euo pipefail
+          [[ "$NEXT_MODE" =~ ^(bootstrap|backfill)$ && "$NEXT_RECOVERY" =~ ^[012]$ ]] || exit 1
+          gh workflow run kis_market_news.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f mode="$NEXT_MODE" -f recovery="$NEXT_RECOVERY"
+          echo 'KIS_NEWS_NEXT_BATCH_REQUESTED=true'
